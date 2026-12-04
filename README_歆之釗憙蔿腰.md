@@ -38,3 +38,4 @@
 - 첫 방문 확인을 다시 하려면 브라우저 사이트 데이터에서 `matjip-sammanri:last-city:v1` 로컬 저장 항목을 지워주세요.
 - Netlify **기존 프로젝트 → Deploys → Drop new files**에 압축을 푼 사이트 폴더(파일 5개 포함)를 업로드하면 기존 사이트 URL을 유지합니다.
 - Google Maps API 키와 Firebase 프로젝트 설정은 이 테스트 패키지에 포함되지 않으며, 설정 도구에서 사용자가 직접 입력해야 합니다.
+- v7 운영 배포
