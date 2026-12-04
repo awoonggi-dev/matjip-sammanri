@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The setup tool replaces the one owner-email placeholder below.
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == "awoonggi@reconers.com";
+    }
+
+    // City collections: the public may read; verified administrator may manage.
+    match /travel_maps/world_travel/trips/{tripId} {
+      function validTrip() {
+        let d = request.resource.data;
+        return d.keys().hasOnly([
+          'id','name','country','countryCode','memo','city','cityPlaceId',
+          'lat','lng','createdAt','updatedAt'
+        ])
+          && d.keys().hasAll(['id','name','countryCode','city','lat','lng'])
+          && d.id == tripId
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 65
+          && d.countryCode is string && d.countryCode.size() == 2
+          && d.city is string && d.city.size() > 0 && d.city.size() <= 90
+          && d.lat is number && d.lat >= -90 && d.lat <= 90
+          && d.lng is number && d.lng >= -180 && d.lng <= 180;
+      }
+      allow read: if true;
+      allow create, update: if isAdmin() && validTrip();
+      allow delete: if isAdmin();
+    }
+
+    // Public food category choices, admin-writable across devices.
+    match /travel_maps/world_travel/categories/{categoryId} {
+      function validCategory() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['id','name','icon','createdAt','updatedAt'])
+          && d.keys().hasAll(['id','name','icon'])
+          && d.id == categoryId
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 30
+          && d.icon is string && d.icon.size() > 0 && d.icon.size() <= 12;
+      }
+      allow read: if true;
+      allow create, update: if isAdmin() && validCategory();
+      allow delete: if isAdmin();
+    }
+
+    // Public places, admin-writable. Existing seed records use tombstones to hide deleted places.
+    match /travel_maps/world_travel/places/{placeId} {
+      function validPlace() {
+        let d = request.resource.data;
+        return d.keys().hasOnly([
+          'id','kind','name','jp','trip','tripId','country','countryCode','city',
+          'region','day','category','icon','address','query','lat','lng',
+          'menu','price','hours','rating','note','accuracy','deleted','updatedAt'
+        ])
+          && d.keys().hasAll(['id','kind','name','trip','lat','lng'])
+          && d.id == placeId
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+          && d.kind in ['restaurant','hotel']
+          && d.trip is string
+          && d.lat is number && d.lat >= -90 && d.lat <= 90
+          && d.lng is number && d.lng >= -180 && d.lng <= 180;
+      }
+      allow read: if true;
+      allow create, update: if isAdmin() && validPlace();
+      allow delete: if isAdmin();
+    }
+  }
+}
