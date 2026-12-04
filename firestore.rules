@@ -29,6 +29,21 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Region names are stored separately, including regions without places.
+    match /travel_maps/world_travel/regions/{regionId} {
+      function validRegion() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['id','tripId','name','updatedAt'])
+          && d.keys().hasAll(['id','tripId','name'])
+          && d.id == regionId
+          && d.tripId is string && d.tripId.size() > 0 && d.tripId.size() <= 100
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 60;
+      }
+      allow read: if true;
+      allow create, update: if isAdmin() && validRegion();
+      allow delete: if isAdmin();
+    }
+
     // Public food category choices, admin-writable across devices.
     match /travel_maps/world_travel/categories/{categoryId} {
       function validCategory() {
