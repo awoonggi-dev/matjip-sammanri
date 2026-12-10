@@ -7,7 +7,7 @@ function getSavedCity(){try{return localStorage.getItem(LAST_CITY_KEY)||''}catch
 function rememberCity(id){try{localStorage.setItem(LAST_CITY_KEY,String(id))}catch(_){}}
 function forgetCity(){try{localStorage.removeItem(LAST_CITY_KEY)}catch(_){}}
 const initialSavedCity=getSavedCity();
-const S={savedCity:initialSavedCity,tripListReady:false,welcomeHandled:false,trip:'okinawa', trips:new Map([['okinawa',{id:'okinawa',name:'오키나와',city:'오키나와',country:'일본',countryCode:'JP',isArea:true,lat:26.49,lng:127.82}]]), geoSeq:0, geoTimer:null, geoToken:null, placesLib:null,tripGeo:null,region:'all',food:'all',query:'',view:'map',showHotels:true,merged:BASE.slice(),overrides:new Map(),customCategories:[],registeredRegions:[],justSaved:false,map:null,mapLoading:false,markers:[],selectedId:null,focusPending:null,formId:null,verified:null,db:null,auth:null,fireFns:null,authFns:null,user:null,editor:false,serverConnected:false};
+const S={savedCity:initialSavedCity,tripListReady:false,welcomeHandled:false,trip:'okinawa', trips:new Map([['okinawa',{id:'okinawa',name:'오키나와',city:'오키나와',country:'일본',countryCode:'JP',isArea:true,lat:26.49,lng:127.82}]]), geoSeq:0, geoTimer:null, geoToken:null, placesLib:null,tripGeo:null,region:'all',food:'all',openOnly:false,favoritesOnly:false,memosOnly:false,personal:new Map(),personalUnsub:null,personalLoaded:false,personalDocId:null,clockOffsetMs:0,clockSource:'device',query:'',view:'map',showHotels:true,merged:BASE.slice(),overrides:new Map(),customCategories:[],registeredRegions:[],justSaved:false,map:null,mapLoading:false,markers:[],selectedId:null,focusPending:null,formId:null,verified:null,db:null,auth:null,fireFns:null,authFns:null,user:null,editor:false,serverConnected:false};
 // Region names are geographic only. Accept legacy dated labels from Firestore.
 function regionKey(place){return String(place.region||'').trim().replace(/^\d{1,2}\s*\/\s*\d{1,2}\s*/, '').trim();}
 const isHotel=p=>p.kind==='hotel';
@@ -15,11 +15,264 @@ const placeTripId=p=>p.tripId||((p.trip==='오키나와 여행'||p.trip==='오�
 const current=()=>S.merged.filter(p=>placeTripId(p)===S.trip);
 const queryPass=p=>!S.query||[p.name,p.jp,p.category,p.menu,p.region,p.city,p.country,p.address,p.note,p.day].join(' ').toLocaleLowerCase().includes(S.query);
 const regionPass=p=>S.region==='all'||regionKey(p)===S.region;
-const restaurants=()=>current().filter(p=>!isHotel(p)&&regionPass(p)&&queryPass(p)&&(S.food==='all'||(S.food.startsWith('custom:')?p.category===S.food.slice(7):p.icon===S.food)));
+// Opening-hours-only approximation. Server Date header synchronizes the instant;
+// all calculations are in the destination's local timezone (not the visitor's timezone).
+const ZONES={JP:'Asia/Tokyo',KR:'Asia/Seoul',TW:'Asia/Taipei',CN:'Asia/Shanghai',HK:'Asia/Hong_Kong',SG:'Asia/Singapore',TH:'Asia/Bangkok',VN:'Asia/Ho_Chi_Minh',GB:'Europe/London',FR:'Europe/Paris',DE:'Europe/Berlin',IT:'Europe/Rome',ES:'Europe/Madrid',AU:'Australia/Sydney',NZ:'Pacific/Auckland'};
+const DAYS=['일','월','화','수','목','금','토'];
+let lastMinute=null;
+// Map header clock uses the selected city's local timezone and a best-effort
+// synchronized server Date header; it does not send an API request each second.
+let lastClockZone='';
+function updateMapClock(){
+ const label=$('mapClockLabel'),time=$('mapClockTime');if(!label||!time)return;
+ const trip=S.trips.get(S.trip);
+ const zone=ZONES[trip?.countryCode]||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+ const city=String(trip?.city||trip?.name||'현지');
+ try{
+   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(Date.now()+S.clockOffsetMs)).map(x=>[x.type,x.value]));
+   time.textContent=`${parts.hour}:${parts.minute}:${parts.second}`;
+   time.dateTime=new Date(Date.now()+S.clockOffsetMs).toISOString();
+   label.textContent=ZONES[trip?.countryCode]?`${city} 시간`:'내 기기 시간';
+   if(lastClockZone!==zone){time.title=zone;lastClockZone=zone;}
+ }catch(_){time.textContent='--:--:--';label.textContent='시간 확인 필요';}
+}
+
+function localClock(p,instant=Date.now()+S.clockOffsetMs){
+ const zone=ZONES[p.countryCode||tripInfo(placeTripId(p))?.countryCode||''];
+ if(!zone)return null;
+ try{
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:zone,weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(instant)).map(x=>[x.type,x.value]));
+  return {day:({Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6})[parts.weekday], minute:Number(parts.hour)*60+Number(parts.minute),year:Number(parts.year),month:Number(parts.month),date:Number(parts.day)};
+ }catch(_){return null;}
+}
+// Best-effort local-time estimation from the user's stored schedule. This is NOT
+// Google business opening status. Keep uncertainty visible rather than hiding it.
+function openingEvaluation(p,instant=Date.now()+S.clockOffsetMs){
+ const raw=String(p.hours||'').trim();
+ const clock=localClock(p,instant);
+ if(!raw||!clock)return {status:'unknown',uncertain:true,reason:'영업시간 확인 필요'};
+ const parts=raw.split(/\s+\/\s+/);
+ const times=parts[0];const note=parts.slice(1).join(' / ').trim();
+ if(/조식\s*\d{1,2}:\d{2}\s*[~〜]\s*,/.test(times))return {status:'unknown',uncertain:true,reason:'일부 운영시간만 등록됨'};
+ const uncertain=/미확인|확인 필요|변동|부정기|예약 제한|정월 확인|호텔 일정|연말|설날|중심|안내도 있음|조식|저녁/.test(raw);
+ // Interpret date-specific closure only during the indicated dates. Some seed
+ // notes describe 2026/27 holiday closures, not an annual recurring closure.
+ const dateMatch=note.match(/(\d{1,2})\s*\/\s*(\d{1,2})\s*[~〜-]\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*휴무/);
+ if(dateMatch){
+   const [m,sm,sd,em,ed]=dateMatch.map(Number);
+   const year=clock.year;
+   const ymd=clock.month*100+clock.date,begin=sm*100+sd,end=em*100+ed;
+   const relevant=year>=2026 && year<=2027;
+   if(relevant && (begin<=end?(ymd>=begin&&ymd<=end):(ymd>=begin||ymd<=end)))return {status:'closed',uncertain:false,reason:'특별 휴무 기간'};
+ }
+ // A schedule may be followed by a comma-separated second session.
+ const ranges=[...times.matchAll(/(\d{1,2}):(\d{2})\s*[~〜\-–]\s*(?:(익일|다음날)\s*)?(\d{1,2}):(\d{2})/g)].map(m=>{
+   const start=Number(m[1])*60+Number(m[2]);let end=Number(m[4])*60+Number(m[5]);
+   if(m[3]||end<=start)end+=1440;
+   return {start,end};
+ });
+ const allDay=/24시간|24\s*hours/i.test(times);
+ if(!allDay&&(!ranges.length||ranges.some(t=>t.start>=1440||t.end>2880||t.end<=0)))return {status:'unknown',uncertain:true,reason:'영업시간 형식 확인 필요'};
+ let closed=[];
+ if(note && !/정기휴무 없음|연중무휴/.test(note)){
+   const clean=note.replace(/요일|정기|휴무|매주|안내도 있음|안내|\s/g,'');
+   if(/^[월화수목금토일](?:[·,ㆍ,\-~및][월화수목금토일])*$/.test(clean)){
+     closed=[...clean.matchAll(/[월화수목금토일]/g)].map(m=>DAYS.indexOf(m[0]));
+   }
+ }
+ const previous=(clock.day+6)%7;
+ const overnight=ranges.some(t=>t.end>1440&&clock.minute<t.end-1440&&!closed.includes(previous));
+ if(overnight)return {status:'open',uncertain,reason:uncertain?'등록된 영업시간 기준 추정':''};
+ if(closed.includes(clock.day))return {status:'closed',uncertain:false,reason:'정기 휴무'};
+ const open=allDay||ranges.some(t=>clock.minute>=t.start&&clock.minute<t.end);
+ return {status:open?'open':'closed',uncertain,reason:uncertain?'등록된 영업시간 기준 추정':''};
+}
+function openingStatus(p,instant){return openingEvaluation(p,instant).status;}
+
+// Google Places hours are only kept in page memory, never written to Firebase,
+// localStorage, or the service-worker cache. 05:00 / 17:00 in place-local time
+// are refresh *eligibility* boundaries, not server background jobs.
+const HOURS_LOOKUP_MAX=24, HOURS_CONCURRENCY=2;
+const liveRatings=new Map(), liveHours=new Map(), hoursPending=[], hoursPendingIds=new Set(), hoursInProgressIds=new Set(), hoursAttemptedSlots=new Set();
+let hoursInFlight=0, hoursLookups=0, hoursSlotKey='';
+function slotFor(p,instant=Date.now()+S.clockOffsetMs){
+ const c=localClock(p,instant);if(!c)return null;
+ const key=`${c.year}-${String(c.month).padStart(2,'0')}-${String(c.date).padStart(2,'0')}`;
+ // Before 5 AM use the previous day's 5 PM slot, including month/year rollovers.
+ const slot=c.minute>=1020?'17':c.minute>=300?'05':'prev17';
+ if(slot==='prev17'){
+  const z=ZONES[p.countryCode||tripInfo(placeTripId(p))?.countryCode||'']||'Asia/Tokyo';
+  const d=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:z,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(instant-86400000)).map(x=>[x.type,x.value]));const prev=`${d.year}-${d.month}-${d.day}`;
+  return `${z}:${prev}:17`;
+ }
+ return `${ZONES[p.countryCode||tripInfo(placeTripId(p))?.countryCode||'']||'unknown'}:${key}:${slot}`;
+}
+function currentLiveHours(p){const entry=liveHours.get(String(p.id));return entry&&entry.slot===slotFor(p)?entry:null;}
+function periodIsOpen(p,periods){
+ const clock=localClock(p);if(!clock||!Array.isArray(periods))return null;
+ const now=clock.day*1440+clock.minute;
+ for(const pr of periods){if(!pr.open)continue;
+  const op=pr.open,cl=pr.close;
+  if(!cl)return true; // 24-hour venue
+  const a=Number(op.day)*1440+Number(op.hour)*60+Number(op.minute);
+  let b=Number(cl.day)*1440+Number(cl.hour)*60+Number(cl.minute);
+  if(b<=a)b+=10080;
+  if((now>=a&&now<b)||(now+10080>=a&&now+10080<b))return true;
+ }
+ return false;
+}
+function googleHoursStatus(p){
+ const x=currentLiveHours(p);
+ if(!x||!x.periods)return null;
+ return periodIsOpen(p,x.periods);
+}
+function effectiveHoursDisplay(p){
+ const x=currentLiveHours(p);if(!x||!Array.isArray(x.periods))return null;
+ const c=localClock(p);if(!c)return null;
+ const today=c.day;
+ const ranges=[];
+ for(const pr of x.periods){
+   const op=pr.open,cl=pr.close;
+   if(!op||Number(op.day)!==today)continue;
+   if(!cl){ranges.push('24시간 영업');continue;}
+   const hh=n=>String(n).padStart(2,'0');
+   let suffix=Number(cl.day)!==today?' (익일)':'';
+   ranges.push(`${hh(op.hour)}:${hh(op.minute)}~${hh(cl.hour)}:${hh(cl.minute)}${suffix}`);
+ }
+ // If currently in an overnight session, also show that session.
+ if(!ranges.length&&periodIsOpen(p,x.periods)){
+   for(const pr of x.periods){
+     const op=pr.open,cl=pr.close;if(!op||!cl)continue;
+     if(Number(cl.day)!==today||Number(op.day)===today)continue;
+     const hh=n=>String(n).padStart(2,'0');
+     ranges.push(`전일 ${hh(op.hour)}:${hh(op.minute)}~${hh(cl.hour)}:${hh(cl.minute)}`);
+   }
+ }
+ return ranges.length?ranges.join(', '):'오늘 휴무 (Google 기준)';
+}
+function queueHoursUpdate(p){
+ if(!p||isHotel(p)||!window.google?.maps?.importLibrary)return;
+ const id=String(p.id),slot=slotFor(p);
+ if(!slot||currentLiveHours(p)||hoursPendingIds.has(id)||hoursInProgressIds.has(id)||hoursAttemptedSlots.has(`${id}:${slot}`)||hoursLookups+hoursPending.length>=HOURS_LOOKUP_MAX)return;
+ hoursPendingIds.add(id);hoursPending.push({id,slot});pumpHours();
+}
+function queueVisibleHours(){
+ // The current city's restaurants, respecting region/food/search but not the open-only filter.
+ const items=current().filter(p=>!isHotel(p)&&regionPass(p)&&queryPass(p)&&(S.food==='all'||(S.food.startsWith('custom:')?p.category===S.food.slice(7):p.icon===S.food)));
+ items.slice(0,HOURS_LOOKUP_MAX).forEach(queueHoursUpdate);
+}
+function pumpHours(){
+ if(!window.google?.maps?.importLibrary)return;
+ while(hoursInFlight<HOURS_CONCURRENCY&&hoursPending.length&&hoursLookups<HOURS_LOOKUP_MAX){
+  const item=hoursPending.shift();hoursPendingIds.delete(item.id);
+  if(item.slot!==slotFor(lookup(item.id)||{}))continue;
+  hoursInFlight++;hoursLookups++;hoursInProgressIds.add(item.id);hoursAttemptedSlots.add(`${item.id}:${item.slot}`);
+  fetchGoogleHours(item).finally(()=>{hoursInFlight--;hoursInProgressIds.delete(item.id);pumpHours();});
+ }
+}
+async function fetchGoogleHours({id,slot}){
+ const p=lookup(id);if(!p)return;
+ try{
+  const {Place}=await google.maps.importLibrary('places');
+  let place;
+  if(p.placeId){place=new Place({id:String(p.placeId)});}
+  else {
+   const req={textQuery:[p.jp||p.name,p.address||p.city,p.country].filter(Boolean).join(' '),fields:['id','displayName','location'],maxResultCount:1,language:'ko'};
+   if(Number.isFinite(Number(p.lat))&&Number.isFinite(Number(p.lng)))req.locationBias={lat:Number(p.lat),lng:Number(p.lng)};
+   const found=await Place.searchByText(req);place=found.places?.[0];
+  }
+  if(!place)return;
+  await place.fetchFields({fields:['currentOpeningHours','rating','userRatingCount','googleMapsLinks']});
+  if(Number.isFinite(Number(place.rating))&&Number(place.rating)>=0&&Number(place.rating)<=5){
+   liveRatings.set(id,{slot,rating:Number(place.rating),count:Number(place.userRatingCount)||0,placeId:place.id||p.placeId||null,reviewsURI:place.googleMapsLinks?.reviewsURI||null});
+  }
+  const hrs=place.currentOpeningHours;
+  // Copy only necessary in-memory information; never persist Google opening data.
+  const periods=hrs?.periods?.map(a=>({open:a.open?{day:a.open.day,hour:a.open.hour,minute:a.open.minute}:null,close:a.close?{day:a.close.day,hour:a.close.hour,minute:a.close.minute}:null}));
+  liveHours.set(id,{slot,periods:periods||null,weekdays:hrs?.weekdayDescriptions?Array.from(hrs.weekdayDescriptions):[]});
+  if(slot===slotFor(p)&&document.visibilityState!=='hidden')refresh(false);
+ }catch(e){console.warn('[맛집찾아삼만리] 영업시간 Google 조회 실패',id,e);}
+}
+function maybeRefreshHoursSlot(){
+ const first=current().find(p=>!isHotel(p));if(!first)return;
+ const key=slotFor(first);
+ if(key!==hoursSlotKey){hoursSlotKey=key;hoursLookups=0;hoursPending.length=0;hoursPendingIds.clear();hoursAttemptedSlots.clear();}
+ queueVisibleHours();
+}
+
+// Lenient filter: show confirmed/estimated open PLUS uncertain or unparseable
+// schedules; exclude only reliably closed based on a clear schedule/closure.
+function shouldShowInOpenFilter(p,instant){
+ const live=googleHoursStatus(p);
+ if(live!==null)return live;
+ const result=openingEvaluation(p,instant);
+ return result.status!=='closed'||result.uncertain;
+}
+function holidayText(p){
+ const raw=String(p.hours||'');const note=raw.split(/\s+\/\s+/).slice(1).join(' / ').trim();
+ if(note&&/휴무|[월화수목금토일]요일|연중무휴|부정기|변동|확인 필요|미확인|정월/.test(note))return note;
+ return '';
+}
+function statusText(p){
+ const live=googleHoursStatus(p);
+ if(live!==null)return live?'<span class="status-estimated">Google 기준 영업중</span>':'<span class="status-closed">Google 기준 영업종료</span>';
+ const result=openingEvaluation(p);
+ if(result.status==='unknown')return '<span class="status-unconfirmed">영업 여부 확인 필요</span>';
+ if(result.uncertain)return `<span class="status-estimated">${result.status==='open'?'영업 추정':'영업 종료 추정'} · 시간표 확인 필요</span>`;
+ return result.status==='open'?'<span class="status-estimated">영업 추정</span>':'<span class="status-closed">영업 종료 추정</span>';
+}
+async function syncServerClock(){
+ try{
+  const sent=Date.now(),r=await fetch('./?clock='+sent,{method:'HEAD',cache:'no-store'});
+  const header=r.headers.get('Date');if(!r.ok||!header)throw Error('No server time');
+  const ms=Date.parse(header);if(!Number.isFinite(ms))throw Error('Invalid server time');
+  S.clockOffsetMs=ms-(sent+Date.now())/2;S.clockSource='server';
+ }catch(_){S.clockOffsetMs=0;S.clockSource='device';}
+ if(S.openOnly)refresh(true);
+}
+const restaurants=()=>current().filter(p=>!isHotel(p)&&regionPass(p)&&queryPass(p)&&(!S.favoritesOnly||S.personal.get(String(p.id))?.favorite===true)&&(!S.memosOnly||!!String(S.personal.get(String(p.id))?.memo||'').trim())&&(!S.openOnly||shouldShowInOpenFilter(p))&&(S.food==='all'||(S.food.startsWith('custom:')?p.category===S.food.slice(7):p.icon===S.food)));
 const hotels=()=>current().filter(p=>isHotel(p)&&regionPass(p)&&queryPass(p));
-const mapItems=()=>[...restaurants(),...(S.showHotels?hotels():[])];
+const mapItems=()=>[...restaurants(),...(!S.openOnly&&S.showHotels?hotels():[])];
 const lookup=id=>S.merged.find(p=>String(p.id)===String(id));
 const mapSearch=p=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(p.query||p.address||p.name);
+const googleReviews=p=>{const query=[p.name,p.address||p.query,p.city,p.country].filter(Boolean).join(' ');return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(query)+(p.placeId?'&query_place_id='+encodeURIComponent(String(p.placeId)):'')};
+// Prefer Google's dedicated review-tab deep link. The Maps URLs search action cannot select a review tab.
+// This fallback is used only if Google does not return googleMapsLinks.reviewsURI.
+function reviewLink(p){
+ const cached=liveRatings.get(String(p.id));
+ if(cached?.slot===slotFor(p)&&cached.reviewsURI)return cached.reviewsURI;
+ return googleReviews({...p,placeId:cached?.placeId||p.placeId});
+}
+async function fetchReviewDeepLink(p){
+ const {Place}=await google.maps.importLibrary('places');
+ let place;
+ const current=liveRatings.get(String(p.id));
+ const placeId=current?.placeId||p.placeId;
+ if(placeId)place=new Place({id:String(placeId)});
+ else{
+  const request={textQuery:[p.jp||p.name,p.address||p.city,p.country].filter(Boolean).join(' '),fields:['id','displayName','location'],maxResultCount:1,language:'ko'};
+  if(Number.isFinite(Number(p.lat))&&Number.isFinite(Number(p.lng)))request.locationBias={lat:Number(p.lat),lng:Number(p.lng)};
+  const response=await Place.searchByText(request);
+  place=response.places?.[0];
+ }
+ if(!place)return null;
+ await place.fetchFields({fields:['googleMapsLinks']});
+ const uri=place.googleMapsLinks?.reviewsURI;
+ if(typeof uri==='string'&&/^https:\/\/([a-z0-9-]+\.)*google\.[a-z.]+\//i.test(uri))return uri;
+ return null;
+}
+async function openReviewTab(p,tab,fallback){
+ try{
+  const uri=await fetchReviewDeepLink(p);
+  if(tab&&!tab.closed){tab.location.replace(uri||fallback);return;}
+  window.location.href=uri||fallback;
+ }catch(error){
+  console.warn('[맛집찾아삼만리] Google 후기 링크 조회 실패',error);
+  if(tab&&!tab.closed)tab.location.replace(fallback);
+  else window.location.href=fallback;
+ }
+}
+
 const directions=p=>'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(p.accuracy==='user-supplied'?`${p.lat},${p.lng}`:(p.query||p.address||p.name))+'&travelmode=driving';
 const hasFirebase=()=>!!(CONFIG.firebase?.apiKey&&CONFIG.firebase?.projectId&&CONFIG.firebase?.appId);
 const iconFor=cat=>S.customCategories.find(c=>c.name===cat)?.icon||({'가정식':'🍚','고기':'🥩','면류':'🍜','해산물':'🐟','향토요리':'🍽️','카페':'☕','피자':'🍕','기타':'📍'})[cat]||BASE.find(p=>p.category===cat&&p.icon)?.icon||'📍';
@@ -74,7 +327,7 @@ function maybeShowWelcome(){
 function chooseCity(id){
   if(!S.trips.has(id))return;
   S.trip=id;S.savedCity=id;rememberCity(id);
-  S.region='all';S.food='all';S.query='';S.showHotels=true;
+  S.region='all';S.food='all';S.openOnly=false;S.query='';S.showHotels=true;
   $('search').value='';$('showHotels').checked=true;hideSpot();refresh(true);
 }
 
@@ -225,63 +478,119 @@ if(name.length<1||name.length>30){msg.textContent='음식 종류 이름은 1~30�
 if([...$('fieldCategory').options].some(o=>o.value.toLocaleLowerCase()===name.toLocaleLowerCase())){msg.textContent='이미 등록된 음식 종류입니다.';return}
 $('createCategory').disabled=true;msg.textContent='서버에 추가하고 있습니다…';try{const id='cat'+crypto.randomUUID().replaceAll('-','');const record={id,name,icon,createdAt:S.fireFns.serverTimestamp(),updatedAt:S.fireFns.serverTimestamp()};await S.fireFns.setDoc(S.fireFns.doc(S.db,'travel_maps','world_travel','categories',id),record);S.customCategories.push(record);refreshCategorySelect();renderChips();$('fieldCategory').value=name;$('categoryAddPanel').classList.add('hidden');input.value='';msg.textContent='음식 종류가 등록되었습니다.';}catch(e){msg.textContent='추가 실패: '+e.message+' (Firestore categories 규칙 확인)'}finally{$('createCategory').disabled=false}}
 
-function rating(p){return Number.isFinite(Number(p.rating))&&p.rating!==null&&p.rating!==''?`<b>★ ${esc(Number(p.rating).toFixed(1))}</b>`:''}
-function card(p){return `<article class="place-card" data-id="${esc(p.id)}"><div class="place-upper"><div class="place-photo-wrap" data-photo-id="${esc(p.id)}" data-photo-query="${esc([p.name,p.city,p.country].filter(Boolean).join(' '))}"><span class="photo-fallback">${esc(p.icon||'📍')}</span><div class="photo-credit"></div></div><div class="place-info"><div class="place-title">${esc(p.name)}</div><div class="place-sub">${esc(regionKey(p))} · ${esc(p.category||'식당')}${p.jp?' · '+esc(p.jp):''}</div><div class="place-meta">${rating(p)}${p.price?' · '+esc(p.price):''}${p.menu?'<div>🍽️ '+esc(p.menu)+'</div>':''}</div><div class="place-extra">${p.hours?'🕒 '+esc(p.hours):'영업시간 확인 필요'}</div>${p.note&&/휴무|방문 불가/.test(p.note)?`<div class="place-note">⚠ ${esc(p.note)}</div>`:''}</div></div><div class="btn-row"><button type="button" class="small-action strong" data-act="map" data-id="${esc(p.id)}">📍 지도 보기</button><a class="small-action" href="${esc(directions(p))}" target="_blank" rel="noopener noreferrer">↗ 길찾기</a></div>${S.editor?`<button type="button" class="edit-mini" data-act="edit" data-id="${esc(p.id)}">✎ 정보 수정</button>`:''}</article>`}
+function rating(p){
+ const live=liveRatings.get(String(p.id));const googleRating=live&&live.slot===slotFor(p)?live:null;
+ const saved=Number(p.rating),hasSaved=p.rating!==null&&p.rating!==undefined&&p.rating!==''&&Number.isFinite(saved)&&saved>=0&&saved<=5;
+ const n=googleRating?googleRating.rating:(hasSaved?saved:null);
+ if(n===null)return `<a class="place-rating rating-review-link" href="${esc(reviewLink(p))}" data-review-id="${esc(p.id)}" target="_blank" rel="noopener noreferrer" title="Google 지도에서 평점과 후기 확인">☆ Google 평점 확인 ↗</a>`;
+ const label=googleRating?'Google 평점':'저장 평점 · Google 후기 확인';
+ const count=googleRating&&googleRating.count?`<span class="rating-count">(${esc(googleRating.count.toLocaleString('ko-KR'))})</span>`:'';
+ return `<a class="place-rating rating-review-link" href="${esc(reviewLink(p))}" data-review-id="${esc(p.id)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(p.name)} ${label} ${esc(n.toFixed(1))}점. Google 후기 열기" title="${label}"><span class="rating-star" aria-hidden="true">★</span><strong>${esc(n.toFixed(1))}</strong>${count}<span class="rating-source">${esc(label)}</span><span class="rating-external" aria-hidden="true">↗</span></a>`;
+}
+function personalFor(id){return S.personal.get(String(id))||{favorite:false,memo:''}}
+function favoriteInline(p){
+ const yes=personalFor(p.id).favorite===true;
+ return `<button type="button" class="favorite-inline ${yes?'is-favorite':''}" data-act="favorite" data-id="${esc(p.id)}" aria-pressed="${yes}" aria-label="${yes?'즐겨찾기 해제':'즐겨찾기에 추가'}: ${esc(p.name)}" title="${yes?'즐겨찾기 해제':'즐겨찾기 추가'}">${yes?'★':'☆'}</button>`;
+}
+function personalButtons(p){
+ const v=personalFor(p.id),hasMemo=!!String(v.memo||'').trim();
+ const preview=hasMemo?`<span class="personal-memo-snippet">${esc(String(v.memo).replace(/\s+/g,' ').slice(0,45))}${String(v.memo).length>45?'…':''}</span>`:'';
+ return `<div class="personal-memo-line"><button type="button" class="memo-inline ${hasMemo?'has-memo':''}" data-act="memo" data-id="${esc(p.id)}" aria-label="${esc(p.name)} 방문 메모 ${hasMemo?'수정':'작성'}" title="방문 메모 ${hasMemo?'수정':'작성'}">📝 <span>${hasMemo?'메모 보기':'메모 남기기'}</span></button>${preview}</div>`;
+}
+let personalSavePending=false;
+async function savePersonal(id,patch){
+ if(!S.editor||!S.db||!S.fireFns)throw Error('관리자 Google 로그인 후 이용할 수 있습니다.');
+ const old=personalFor(id),next={favorite:patch.favorite===undefined?!!old.favorite:!!patch.favorite,memo:patch.memo===undefined?String(old.memo||''):String(patch.memo)};
+ if(next.memo.length>2000)throw Error('메모는 최대 2,000자까지 작성할 수 있습니다.');
+ const ref=S.fireFns.doc(S.db,'travel_maps','world_travel','user_notes',String(id));
+ // Use the stable place id as document id; only the authenticated administrator can read/write.
+ await S.fireFns.setDoc(ref,{id:String(id),favorite:next.favorite,memo:next.memo,updatedAt:S.fireFns.serverTimestamp()});
+ S.personal.set(String(id),next);refresh(false);
+}
+async function toggleFavorite(id){
+ if(!S.editor){openAuth();return}
+ if(personalSavePending)return;personalSavePending=true;
+ try{await savePersonal(id,{favorite:!personalFor(id).favorite})}catch(e){await siteNotice('즐겨찾기 저장 실패: '+e.message+' · Firebase 규칙을 확인해 주세요.')}finally{personalSavePending=false}
+}
+function setPersonalMemoMode(mode){
+ const viewing=mode==='view';
+ $('personalMemoViewer').classList.toggle('hidden',!viewing);
+ $('personalMemoForm').classList.toggle('hidden',viewing);
+ $('personalMemoTitle').textContent=viewing?'📝 방문 메모 보기':($('personalMemoOverlay').dataset.hasMemo==='yes'?'📝 방문 메모 수정':'📝 방문 메모 등록');
+ if(!viewing)$('personalMemoInput').focus();
+}
+function openPersonalMemo(id){
+ if(!S.editor){openAuth();return}
+ const place=lookup(id);if(!place)return;
+ const memo=String(personalFor(id).memo||'');
+ $('personalMemoPlace').textContent=place.name;
+ $('personalMemoText').textContent=memo;
+ $('personalMemoInput').value=memo;
+ $('personalMemoFeedback').textContent='';
+ $('personalMemoOverlay').dataset.placeId=String(id);
+ $('personalMemoOverlay').dataset.hasMemo=memo.trim()?'yes':'no';
+ $('personalMemoOverlay').classList.add('open');document.body.style.overflow='hidden';
+ setPersonalMemoMode(memo.trim()?'view':'edit');
+}
+function closePersonalMemo(){
+ $('personalMemoOverlay').classList.remove('open');$('personalMemoOverlay').dataset.placeId='';
+ document.body.style.overflow='';
+}
+function cancelPersonalMemoEdit(){
+ if($('personalMemoOverlay').dataset.hasMemo==='yes'){
+   $('personalMemoInput').value=$('personalMemoText').textContent;
+   $('personalMemoFeedback').textContent='';
+   setPersonalMemoMode('view');
+ }else closePersonalMemo();
+}
+async function submitPersonalMemo(e){
+ e.preventDefault();const id=$('personalMemoOverlay').dataset.placeId;if(!id)return;
+ const btn=$('personalMemoSave');btn.disabled=true;$('personalMemoFeedback').textContent='저장 중…';
+ try{await savePersonal(id,{memo:$('personalMemoInput').value.trim()});closePersonalMemo()}
+ catch(e){$('personalMemoFeedback').textContent='저장 실패: '+e.message+' · Firebase 규칙을 확인해 주세요.'}
+ finally{btn.disabled=false}
+}
+function subscribePersonal(){
+ if(S.personalUnsub){S.personalUnsub();S.personalUnsub=null}
+ S.personal.clear();S.personalLoaded=false;S.favoritesOnly=false;S.memosOnly=false;
+ const fav=$('favoritesOnly');if(fav)fav.checked=false;const mm=$('memosOnly');if(mm)mm.checked=false;
+ if(!S.editor||!S.db||!S.fireFns){refresh(false);return}
+ const col=S.fireFns.collection(S.db,'travel_maps','world_travel','user_notes');
+ S.personalUnsub=S.fireFns.onSnapshot(col,snap=>{S.personal=new Map(snap.docs.map(doc=>[doc.id,doc.data()]));S.personalLoaded=true;refresh(false)},err=>{
+  S.personalLoaded=false;console.error('개인 메모/즐겨찾기 조회 실패:',err);$('favoriteFilterHint').textContent='개인 기록 읽기 실패 · Firestore 보안 규칙 확인';refresh(false);
+ });
+}
+function card(p){return `<article class="place-card" data-id="${esc(p.id)}"><div class="place-upper"><div class="place-info"><div class="place-title"><span class="title-icon" aria-hidden="true">${esc(p.icon||'📍')}</span><span>${esc(p.name)}</span>${favoriteInline(p)}</div><div class="place-sub">${esc(regionKey(p))} · ${esc(p.category||'식당')}${p.jp?' · '+esc(p.jp):''}</div><div class="place-meta"><div class="rating-line">${rating(p)}${p.price?`<span class="price-inline"> · ${esc(p.price)}</span>`:''}</div>${p.menu?'<div>🍽️ '+esc(p.menu)+'</div>':''}</div><div class="place-extra">${statusText(p)}<span class="hours-details"> 🕒 ${esc(effectiveHoursDisplay(p)||String(p.hours||'영업시간 확인 필요').split(/\s+\/\s+/)[0])}</span>${holidayText(p)?`<div class="closed-day-alert">⛔ 휴무 안내: ${esc(holidayText(p))}</div>`:''}</div>${p.note&&/정기휴무|방문 불가|휴무 공지|예약 불가/.test(p.note)?`<div class="closed-day-alert">⚠ ${esc(p.note)}</div>`:''}</div></div>${personalButtons(p)}<div class="btn-row"><button type="button" class="small-action strong" data-act="map" data-id="${esc(p.id)}">📍 지도 보기</button><a class="small-action" href="${esc(directions(p))}" target="_blank" rel="noopener noreferrer">↗ 길찾기</a></div>${S.editor?`<button type="button" class="edit-mini" data-act="edit" data-id="${esc(p.id)}">✎ 정보 수정</button>`:''}</article>`}
 function stayCard(p){return `<article class="stay-card"><div class="stay-title">🏠 ${esc(p.name)}</div><div class="stay-days">📅 ${esc(p.day||'숙박 일정 미정')}</div><div class="stay-address">📍 ${esc(p.address||p.query||'주소 확인 필요')}</div><div class="btn-row"><button type="button" class="small-action strong" data-act="map" data-id="${esc(p.id)}">지도 보기</button><a class="small-action" href="${esc(directions(p))}" target="_blank" rel="noopener noreferrer">↗ 길찾기</a></div>${S.editor?`<button type="button" class="edit-mini" data-act="edit" data-id="${esc(p.id)}">✎ 숙소 수정</button>`:''}</article>`}
-const PHOTO_MAX_PER_PAGE=12;
-const loadedPhotos=new Map();let photoRequestCount=0,photoObserver=null;
-async function loadPlacePhoto(element){
- const id=element.dataset.photoId;if(!id||element.dataset.loading)return;
- if(loadedPhotos.has(id)){const cache=loadedPhotos.get(id);applyPlacePhoto(element,cache);return;}
- if(photoRequestCount>=PHOTO_MAX_PER_PAGE)return;
- // Wait for Google Maps libraries to be ready. Do not mark as attempted before SDK loads.
- if(!window.google?.maps?.importLibrary)return;
- element.dataset.loading='yes';photoRequestCount++;
- try{
-  const {Place}=await google.maps.importLibrary('places');
-  if(!Place?.searchByText)throw new Error('Places New 검색 기능을 사용할 수 없습니다.');
-  const p=lookup(id);if(!p)return;
-  const request={textQuery:element.dataset.photoQuery||p.name,fields:['id','displayName','location'],maxResultCount:1,language:'ko'};
-  if(Number.isFinite(Number(p.lat))&&Number.isFinite(Number(p.lng)))request.locationBias={lat:Number(p.lat),lng:Number(p.lng)};
-  const result=await Place.searchByText(request);const found=result.places?.[0];
-  if(!found)return;
-  await found.fetchFields({fields:['photos']});
-  const photo=found.photos?.[0];if(!photo)return;
-  const data={uri:photo.getURI({maxWidth:200,maxHeight:200}),attr:photo.authorAttributions||[]};
-  loadedPhotos.set(id,data);applyPlacePhoto(element,data);
- }catch(e){console.warn('식당 사진 로드 불가:',e.message);element.dataset.photoError=e.message||'photo unavailable'}finally{delete element.dataset.loading}
+function renderLists(){
+ // Render list without photo network requests.
+ const rs=restaurants(),hs=hotels();$('listContent').innerHTML=rs.length?rs.map(card).join(''):'<div class="none">검색 결과가 없습니다.<br>지역·음식 필터를 변경해 보세요.</div>';$('stayContent').innerHTML=hs.length?hs.map(stayCard).join(''):'<div class="none">조건에 맞는 숙소가 없습니다.</div>';
+if($('mobileListContent')){
+ $('mobileListContent').innerHTML=rs.length?rs.map(card).join(''):'<div class="none">표시할 식당이 없습니다. 필터를 변경해 보세요.</div>';
+ $('mobileStayContent').innerHTML=hs.length?hs.map(stayCard).join(''):'';
+ $('mobileStaySection').hidden=S.openOnly||!S.showHotels||!hs.length;
+ $('sheetCount').textContent=rs.length+'곳';
+ if(S.selectedId){const selected=[...$('mobileListContent').querySelectorAll('.place-card')].find(x=>x.dataset.id===S.selectedId);if(selected)selected.classList.add('selected')}
 }
-function applyPlacePhoto(element,data){if(!element.isConnected||!data?.uri)return;const id=element.dataset.photoId;
- const img=document.createElement('img');img.alt='식당 외관 또는 장소 사진';img.loading='lazy';img.referrerPolicy='no-referrer';img.src=data.uri;img.onerror=()=>img.remove();
- const old=element.querySelector('img');if(old)old.remove();element.prepend(img);
- const credit=element.querySelector('.photo-credit');if(credit){credit.replaceChildren();const attrs=data.attr||[];if(attrs.length){const a=attrs[0],link=document.createElement('a');link.href=a.authorURI||a.uri||'#';link.target='_blank';link.rel='noopener noreferrer';link.textContent='사진: '+(a.displayName||'Google 제공자');credit.append(link)}}
-}
-function queueVisiblePhotos(){
- if(photoObserver)photoObserver.disconnect();
- const nodes=[...document.querySelectorAll('.place-photo-wrap')];
- if(!('IntersectionObserver' in window)){nodes.slice(0,6).forEach(loadPlacePhoto);return;}
- photoObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){photoObserver.unobserve(entry.target);loadPlacePhoto(entry.target)}}},{rootMargin:'160px'});
- nodes.forEach(node=>photoObserver.observe(node));
-}
-function renderLists(){const rs=restaurants(),hs=hotels();$('listContent').innerHTML=rs.length?rs.map(card).join(''):'<div class="none">검색 결과가 없습니다.<br>지역·음식 필터를 변경해 보세요.</div>';$('stayContent').innerHTML=hs.length?hs.map(stayCard).join(''):'<div class="none">조건에 맞는 숙소가 없습니다.</div>';
-$('listCount').textContent=rs.length+'곳';$('stayCount').textContent=hs.length+'곳';$('countSummary').textContent=`전체 ${rs.length+(S.showHotels?hs.length:0)}곳 표시`;$('filterSummary').textContent=`식당 ${rs.length} · 숙소 ${S.showHotels?hs.length:0}`;$('mapCount').textContent=`핀 ${rs.length+(S.showHotels?hs.length:0)}곳`;
-if(window.google?.maps?.importLibrary)queueVisiblePhotos();$('loginBtn').textContent=S.editor?'관리자 ✓':'관리자 로그인';$('deleteCity').classList.toggle('hidden',!(S.editor&&S.trip!=='okinawa'));$('showAddCategory').classList.toggle('hidden',!S.editor);}
-function refresh(refit=false){updateTripSelect();renderChips();renderLists();$('mapNoResults').classList.toggle('hidden',!(S.query&&!mapItems().length));if(S.map)drawMarkers(refit);}
-function showView(view){if(!['map','list','stays'].includes(view))return;S.view=view;if(view==='list'&&window.google?.maps?.importLibrary)queueVisiblePhotos();document.body.dataset.view=view;document.querySelectorAll('[data-view].nav-btn').forEach(b=>{let yes=b.dataset.view===view;b.classList.toggle('active',yes);b.setAttribute('aria-current',yes?'page':'false')});
+$('listCount').textContent=rs.length+'곳';$('stayCount').textContent=hs.length+'곳';$('countSummary').textContent=`전체 ${rs.length+(!S.openOnly&&S.showHotels?hs.length:0)}곳 표시`;$('filterSummary').textContent=(S.favoritesOnly?'★ 즐겨찾기 · ':'')+(S.memosOnly?'📝 메모 있음 · ':'')+(S.openOnly?`영업 가능 식당 ${rs.length} · 확인 필요 포함 · 숙소 제외`:`식당 ${rs.length} · 숙소 ${S.showHotels?hs.length:0}`);$('mapCount').textContent=`핀 ${rs.length+(!S.openOnly&&S.showHotels?hs.length:0)}곳`;
+maybeRefreshHoursSlot();$('loginBtn').textContent=S.editor?'관리자 ✓':'관리자 로그인';$('deleteCity').classList.toggle('hidden',!(S.editor&&S.trip!=='okinawa'));$('showAddCategory').classList.toggle('hidden',!S.editor);}
+function refresh(refit=false){updateMapClock();updateTripSelect();renderChips();const open=$('openNowOnly');if(open)open.checked=S.openOnly;const favorite=$('favoritesOnly');if(favorite)favorite.checked=S.favoritesOnly;const memo=$('memosOnly');if(memo)memo.checked=S.memosOnly;const info=$('openFilterHint');if(info)info.textContent='Google 영업시간 우선 · 현지시간 05:00/17:00 기준 앱 접속 시 갱신 · 실패 시 저장된 시간표 사용';renderLists();$('mapNoResults').classList.toggle('hidden',!(S.query&&!mapItems().length));if(S.map)drawMarkers(refit);}
+function showView(view){if(!['map','list','stays'].includes(view))return;S.view=view;document.body.dataset.view=view;if(window.innerWidth<=900){setMobileNavActive(view==='list'?'list':'map');const title=$('mobileListTitle');if(title)title.textContent=view==='list'?'🍽️ 식당 목록':'🍽️ 주변 식당 목록';}document.querySelectorAll('[data-view].nav-btn').forEach(b=>{let yes=b.dataset.view===view;b.classList.toggle('active',yes);b.setAttribute('aria-current',yes?'page':'false')});
 if(window.innerWidth<=900)window.scrollTo({top:0,behavior:'instant'});if(view==='map'&&S.map){requestAnimationFrame(()=>{google.maps.event.trigger(S.map,'resize');if(S.focusPending){focusMap(S.focusPending);S.focusPending=null}else drawMarkers(true)})}}
 function fitVisible(){if(!S.map)return;const items=mapItems();if(!items.length){const t=tripInfo();S.map.setCenter({lat:Number(t.lat)||26.42,lng:Number(t.lng)||127.77});S.map.setZoom(t.isArea?9:12);return}const bounds=new google.maps.LatLngBounds();items.forEach(p=>bounds.extend({lat:Number(p.lat),lng:Number(p.lng)}));if(items.length===1){S.map.setCenter(bounds.getCenter());S.map.setZoom(14)}else{S.map.fitBounds(bounds,60);google.maps.event.addListenerOnce(S.map,'idle',()=>{if(S.map&&S.map.getZoom()>14)S.map.setZoom(14)})}}
 function drawMarkers(refit=true){if(!S.map||!window.google?.maps)return;S.markers.forEach(x=>x.pin.setMap(null));S.markers=[];for(const p of mapItems()){
 const stay=isHotel(p);const pin=new google.maps.Marker({map:S.map,position:{lat:Number(p.lat),lng:Number(p.lng)},title:p.name,zIndex:stay?100:1,label:{text:stay?'🏠':(p.icon||'📍'),fontSize:'18px'},icon:{path:google.maps.SymbolPath.CIRCLE,scale:20,fillColor:stay?'#ffedd1':'#ffffff',fillOpacity:1,strokeColor:stay?'#d99b41':'#177b8d',strokeWeight:2}});
 pin.addListener('click',()=>focusMap(p.id));S.markers.push({id:String(p.id),pin});}
 if(refit)fitVisible();if(S.selectedId&&!mapItems().some(x=>x.id===S.selectedId))hideSpot();}
-function hideSpot(){S.selectedId=null;$('spotCard').classList.remove('open')}
-function showSpot(p){S.selectedId=String(p.id);$('spotCard').innerHTML=`<button type="button" class="close" id="spotClose" aria-label="닫기">×</button><div class="headline">${esc(p.icon)} ${esc(p.name)}</div><div class="desc">${esc(regionKey(p))} ${isHotel(p)?'· '+esc(p.day||''):(p.menu?'· '+esc(p.menu):'')} ${rating(p)}</div>${p.accuracy==='approximate'?'<div class="hint">⚠ 대략 핀 위치입니다. 길찾기에서 실제 장소를 다시 확인하세요.</div>':''}<div class="btn-row"><a class="small-action strong" href="${esc(directions(p))}" target="_blank" rel="noopener noreferrer">↗ 구글지도 길찾기</a><a class="small-action" href="${esc(mapSearch(p))}" target="_blank" rel="noopener noreferrer">실제 위치 확인</a></div>${S.editor?`<button type="button" class="edit-mini" data-act="edit" data-id="${esc(p.id)}">✎ 장소 수정</button>`:''}`;$('spotCard').classList.add('open');$('spotClose').addEventListener('click',hideSpot);}
+function hideSpot(){S.selectedId=null;$('spotCard').classList.remove('open');document.querySelectorAll('#mobileListContent .selected').forEach(x=>x.classList.remove('selected'))}
+function showSpot(p){S.selectedId=String(p.id);$('spotCard').innerHTML=`<button type="button" class="close" id="spotClose" aria-label="닫기">×</button><div class="headline">${esc(p.icon)} ${esc(p.name)}</div><div class="desc">${esc(regionKey(p))} ${isHotel(p)?'· '+esc(p.day||''):(p.menu?'· '+esc(p.menu):'')} ${rating(p)}</div>${p.accuracy==='approximate'?'<div class="hint">⚠ 대략 핀 위치입니다. 길찾기에서 실제 장소를 다시 확인하세요.</div>':''}<div class="btn-row"><a class="small-action strong" href="${esc(directions(p))}" target="_blank" rel="noopener noreferrer">↗ 구글지도 길찾기</a>${isHotel(p)?`<a class="small-action" href="${esc(mapSearch(p))}" target="_blank" rel="noopener noreferrer">실제 위치 확인</a>`:''}</div>${S.editor?`<button type="button" class="edit-mini" data-act="edit" data-id="${esc(p.id)}">✎ 장소 수정</button>`:''}`;$('spotCard').classList.add('open');$('spotClose').addEventListener('click',hideSpot);
+if(window.innerWidth<=900){if(S.view!=='map')showView('map');setMobileSheet('half');const cards=[...$('mobileListContent').querySelectorAll('.place-card')];cards.forEach(c=>c.classList.toggle('selected',c.dataset.id===String(p.id)));const selected=cards.find(c=>c.dataset.id===String(p.id));if(selected){const sc=$('sheetScroller');sc.scrollTo({top:Math.max(0,sc.scrollTop+selected.getBoundingClientRect().top-sc.getBoundingClientRect().top),behavior:'smooth'});} }}
 function focusMap(id){const p=lookup(id);if(!p||!S.map)return;const hit=S.markers.find(m=>m.id===String(id));if(!hit){S.region='all';S.food='all';S.query='';$('search').value='';S.trip=placeTripId(p);S.showHotels=true;$('showHotels').checked=true;refresh(true)}S.map.panTo({lat:Number(p.lat),lng:Number(p.lng)});S.map.setZoom(16);showSpot(p)}
 function placeOnMap(id){const p=lookup(id);if(!p)return;S.focusPending=id;showView('map');if(S.map){requestAnimationFrame(()=>{focusMap(id);S.focusPending=null})}}
 function showMapProblem(text){$('mapPlaceholderText').textContent=text;$('mapPlaceholder').classList.remove('hidden')}
 function startMap(){const saved=(()=>{try{return localStorage.getItem('okinawaMapMobileKey')||localStorage.getItem('okinawaMapTestKey')||''}catch(_){return''}})();const key=(CONFIG.mapsKey||saved).trim();
 if(!key){showMapProblem('구글지도 API 키가 아직 배포 파일에 등록되지 않았습니다. 동봉된 설정 도구로 키를 넣고 테스트 URL을 다시 게시하면 모든 기기에서 지도가 열립니다.');return}
-window.__travelMapReady=()=>{try{S.map=new google.maps.Map($('map'),{center:{lat:26.43,lng:127.79},zoom:9,gestureHandling:'greedy',mapTypeControl:false,streetViewControl:false,fullscreenControl:false,clickableIcons:false});$('mapPlaceholder').classList.add('hidden');drawMarkers(true);queueVisiblePhotos()}catch(e){showMapProblem('지도 초기화 오류: '+e.message)}};
+window.__travelMapReady=()=>{try{S.map=new google.maps.Map($('map'),{center:{lat:26.43,lng:127.79},zoom:9,gestureHandling:'greedy',mapTypeControl:false,streetViewControl:false,fullscreenControl:false,clickableIcons:false});$('mapPlaceholder').classList.add('hidden');drawMarkers(true);maybeRefreshHoursSlot()}catch(e){showMapProblem('지도 초기화 오류: '+e.message)}};
 window.gm_authFailure=()=>showMapProblem('API 인증에 실패했습니다. Google Cloud에서 지도 API, 결제 계정, 현재 웹사이트 도메인 허용 설정을 확인해 주세요.');
 const js=document.createElement('script');js.async=true;js.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(key)+'&callback=__travelMapReady&v=weekly&loading=async&libraries=places&language=ko';js.onerror=()=>showMapProblem('Google Maps 서버에 연결하지 못했습니다. 인터넷 연결 및 API 설정을 확인해 주세요.');document.head.append(js);
 }
@@ -289,7 +598,7 @@ function initFirebase(){if(!hasFirebase()){setStatus('서버 저장 미연결 ·
 setStatus('서버 연결 중');(async()=>{try{
 const root='https://www.gstatic.com/firebasejs/13.4.0/';const [appSdk,dbSdk,authSdk]=await Promise.all([import(root+'firebase-app.js'),import(root+'firebase-firestore.js'),import(root+'firebase-auth.js')]);
 const app=appSdk.initializeApp(CONFIG.firebase),db=dbSdk.getFirestore(app),auth=authSdk.getAuth(app);
-S.db=db;S.auth=auth;S.fireFns=dbSdk;S.authFns=authSdk;authSdk.onAuthStateChanged(auth,user=>{S.user=user;S.editor=!!(user&&user.email&&CONFIG.ownerEmail&&user.email.toLowerCase()===CONFIG.ownerEmail.toLowerCase()&&user.emailVerified);refresh(true);$('authNotice').className=S.editor?'verified':'warning';$('authNotice').textContent=S.editor?'관리자 계정으로 로그인되었습니다: '+user.email:user?'로그인: '+user.email+' · 등록 권한은 관리자로 지정된 계정에만 있습니다.':'현재 방문자 모드입니다. 장소 조회는 가능하지만 등록하려면 관리자 로그인이 필요합니다.';$('signOut').classList.toggle('hidden',!user);$('googleSignIn').classList.toggle('hidden',!!user);updateSaveState();});
+S.db=db;S.auth=auth;S.fireFns=dbSdk;S.authFns=authSdk;authSdk.onAuthStateChanged(auth,user=>{S.user=user;S.editor=!!(user&&user.email&&CONFIG.ownerEmail&&user.email.toLowerCase()===CONFIG.ownerEmail.toLowerCase()&&user.emailVerified);subscribePersonal();refresh(true);$('authNotice').className=S.editor?'verified':'warning';$('authNotice').textContent=S.editor?'관리자 계정으로 로그인되었습니다: '+user.email:user?'로그인: '+user.email+' · 등록 권한은 관리자로 지정된 계정에만 있습니다.':'현재 방문자 모드입니다. 장소 조회는 가능하지만 등록하려면 관리자 로그인이 필요합니다.';$('signOut').classList.toggle('hidden',!user);$('googleSignIn').classList.toggle('hidden',!!user);updateSaveState();});
 const cref=dbSdk.collection(db,'travel_maps','world_travel','categories');dbSdk.onSnapshot(cref,snapshot=>{syncCategories(snapshot.docs.map(d=>({...d.data(),id:d.id})))},e=>{setStatus('음식 종류 읽기 권한 확인 필요');console.error('categories 권한 오류',e)});
 const regionsRef=dbSdk.collection(db,'travel_maps','world_travel','regions');
 dbSdk.onSnapshot(regionsRef,snapshot=>{S.registeredRegions=snapshot.docs.map(d=>({...d.data(),id:d.id}));renderChips();},e=>{console.error('세부지역 읽기 오류',e);$('regionCreateFeedback').textContent='세부지역 목록 읽기 실패: '+e.message;});
@@ -326,8 +635,8 @@ syncEditorCityChoices($('fieldTrip').value);
 $('fieldRegion').value=p?regionKey(p):(S.region==='all'?'':S.region);if(p&&regionKey(p)&&!$('fieldRegion').value){const opt=new Option(regionKey(p),regionKey(p));$('fieldRegion').add(opt);$('fieldRegion').value=regionKey(p)}renderRegionChoiceGrid();$('regionCreatePanel').classList.add('hidden');$('regionCreateFeedback').textContent='';$('regionSearch').value='';$('regionSuggestions').replaceChildren();$('regionSuggestions').classList.add('hidden');$('regionSearchFeedback').textContent='';
 $('fieldCity').dataset.verified=$('fieldTrip').value?'yes':'no';$('fieldRegion').dataset.verified='yes';
 refreshCategorySelect();$('categoryAddPanel').classList.add('hidden');$('categoryFeedback').textContent='';$('newCategoryName').value='';if(p?.category&&![...$('fieldCategory').options].some(o=>o.value===p.category)){const o=document.createElement('option');o.dataset.legacy='yes';o.value=p.category;o.textContent=(p.icon||'🍽️')+' '+p.category;$('fieldCategory').append(o)}$('fieldCategory').value=p?.category||'기타';
-$('fieldAddress').value=p?.address||p?.query||'';$('fieldMenu').value=p?.menu||'';$('fieldPrice').value=p?.price||'';$('fieldHours').value=p?.hours||'';$('fieldRating').value=p?.rating??'';$('fieldDay').value=p?.day||'';$('fieldNote').value=p?.note||'';
-if(p&&(p.address||p.query)&&Number.isFinite(Number(p.lat))){S.verified={lat:Number(p.lat),lng:Number(p.lng),address:p.address||p.query,query:p.query||p.address,accuracy:p.accuracy||'approximate'};renderAddressResult(p.accuracy==='approximate'?'현재 저장된 위치는 대략 좌표입니다. 주소 확인을 다시 누르는 것이 좋습니다.':'기존 좌표가 유지됩니다. 주소를 변경하면 다시 확인해 주세요.');}
+$('fieldAddress').value=p?.address||p?.query||'';$('fieldMenu').value=p?.menu||'';$('fieldPrice').value=p?.price||'';$('fieldHours').value=p?.hours||'';$('fieldRating').value=p?.rating??'';setGoogleRatingFeedback(p?.placeId?'기존 Google 장소 ID가 연결되어 있습니다. 표시 평점은 조회 시 최신 Google 평점이 우선됩니다.':'Google 장소 검색을 통해 평점을 자동 연결해 주세요.');$('fieldDay').value=p?.day||'';$('fieldNote').value=p?.note||'';
+if(p&&(p.address||p.query)&&Number.isFinite(Number(p.lat))){S.verified={lat:Number(p.lat),lng:Number(p.lng),address:p.address||p.query,query:p.query||p.address,accuracy:p.accuracy||'approximate',placeId:p.placeId||null};renderAddressResult(p.accuracy==='approximate'?'현재 저장된 위치는 대략 좌표입니다. 주소 확인을 다시 누르는 것이 좋습니다.':'기존 좌표가 유지됩니다. 주소를 변경하면 다시 확인해 주세요.');}
 else{$('addressResult').classList.add('hidden');$('addressResult').innerHTML=''}
 $('saveMessage').className='hidden';$('saveMessage').textContent='';$('deletePlace').classList.toggle('hidden',!p);$('editorIntro').className=S.editor?'verified':'warning';$('editorIntro').textContent=!hasFirebase()?'서버 연결 전에는 저장할 수 없는 테스트 화면입니다.':!S.editor?'장소를 서버에 등록하려면 관리자 계정으로 로그인해야 합니다.':`관리자 로그인 확인 · 저장 시 다른 휴대폰에도 반영됩니다.`;
 if(hasFirebase()&&!S.editor){$('editorIntro').innerHTML='장소를 서버에 등록하려면 관리자 로그인이 필요합니다. <button type="button" id="editorSignIn" class="outline-btn" style="margin-left:8px;min-height:35px">Google 로그인</button>';$('editorSignIn').addEventListener('click',()=>{closeEditor();openAuth()})}
@@ -335,18 +644,66 @@ updateKind();updateSaveState();$('editorOverlay').classList.add('open');document
 function closeEditor(){$('editorOverlay').classList.remove('open');document.body.style.overflow='';if(S.focusPending)showView('map');}
 function updateKind(){let hotel=$('fieldKind').value==='hotel';$('restaurantFields').classList.toggle('hidden',hotel);$('hotelFields').classList.toggle('hidden',!hotel);$('categoryField').classList.toggle('hidden',hotel)}
 function renderAddressResult(note=''){const p=S.verified;if(!p)return;$('addressResult').className='verified';$('addressResult').innerHTML=`✓ 확인된 위치: ${esc(p.address)}<br>📍 ${Number(p.lat).toFixed(6)}, ${Number(p.lng).toFixed(6)}${note?'<br>'+esc(note):''}`;}
-function invalidateAddress(){S.verified=null;$('addressResult').className='warning';$('addressResult').textContent='주소가 변경되었습니다. 저장하기 전에 다시 위치를 확인해 주세요.';updateSaveState()}
+function invalidateAddress(){S.verified=null;setGoogleRatingFeedback('주소를 변경했습니다. Google 장소를 다시 선택해 주세요.');$('addressResult').className='warning';$('addressResult').textContent='주소가 변경되었습니다. 저장하기 전에 다시 위치를 확인해 주세요.';updateSaveState()}
 function updateSaveState(){$('savePlace').disabled=!( !S.justSaved&&S.serverConnected&&S.editor&&S.verified&&$('fieldName').value.trim()&&$('fieldAddress').value.trim()&&$('fieldTrip').value&&$('fieldCountry').value&&$('fieldCity').dataset.verified==='yes'&&$('fieldRegion').value);}
+function setGoogleRatingFeedback(message,kind='hint'){
+ const e=$('googleRatingFeedback');if(!e)return;e.className=kind;e.textContent=message;
+}
+let candidateRequestSeq=0;
+async function findRestaurantOnGoogle(){
+ const name=$('fieldName').value.trim(),address=$('fieldAddress').value.trim(),list=$('googlePlaceCandidates');
+ if(!name){setGoogleRatingFeedback('먼저 식당명을 입력해 주세요.','warning');return;}
+ const seq=++candidateRequestSeq;list.replaceChildren();list.classList.add('hidden');
+ const btn=$('findGooglePlace');btn.disabled=true;setGoogleRatingFeedback('Google에서 식당을 검색하고 있습니다…','warning');
+ try{
+  const {Place}=await google.maps.importLibrary('places');
+  const trip=tripInfo($('fieldTrip').value);
+  const req={textQuery:[name,address||trip?.city,selectedCountryName()].filter(Boolean).join(' '),fields:['id','displayName','formattedAddress','location'],maxResultCount:5,language:'ko'};
+  if(S.verified&&Number.isFinite(S.verified.lat)&&Number.isFinite(S.verified.lng))req.locationBias={lat:S.verified.lat,lng:S.verified.lng};
+  const result=await Place.searchByText(req);
+  if(seq!==candidateRequestSeq)return;
+  const found=(result.places||[]).filter(p=>p.id&&p.location);
+  if(!found.length){setGoogleRatingFeedback('일치하는 장소가 없습니다. 식당명·주소를 확인해 주세요.','warning');return;}
+  setGoogleRatingFeedback('검색된 식당 중 정확한 장소를 선택하세요. 선택 후 Google 평점이 자동 조회됩니다.');
+  for(const item of found){
+   const b=document.createElement('button');b.type='button';b.className='google-place-candidate';
+   b.textContent=`${item.displayName||'장소'} · ${item.formattedAddress||'주소 미확인'}`;
+   b.addEventListener('click',async()=>{
+    if(seq!==candidateRequestSeq)return;
+    list.replaceChildren();list.classList.add('hidden');
+    setGoogleRatingFeedback('선택한 장소의 Google 평점을 확인 중입니다…','warning');
+    try{
+     await item.fetchFields({fields:['rating','userRatingCount']});
+     const lat=item.location.lat(),lng=item.location.lng();
+     S.verified={lat,lng,address:item.formattedAddress||address||name,query:item.formattedAddress||address||name,accuracy:'google-place',placeId:item.id};
+     $('fieldAddress').value=item.formattedAddress||address;
+     renderAddressResult('Google 실제 식당 장소와 연결됨 · 장소 ID 저장');
+     const r=Number(item.rating);
+     if(Number.isFinite(r)&&r>=0&&r<=5){
+      setGoogleRatingFeedback(`★ Google 평점 ${r.toFixed(1)} (${Number(item.userRatingCount)||0}개 평가) · 앱에서 이 점수를 우선 표시합니다.`,'verified');
+     }else setGoogleRatingFeedback('장소가 연결됐지만 Google에 평점이 없습니다. 직접 등록한 예비 평점을 사용할 수 있습니다.','warning');
+     updateSaveState();
+    }catch(e){setGoogleRatingFeedback('선택한 장소의 평점을 조회할 수 없습니다: '+e.message,'warning');}
+   });list.appendChild(b);
+  }
+  list.classList.remove('hidden');
+ }catch(e){setGoogleRatingFeedback('Google 장소 검색 실패: '+e.message,'alert');}
+ finally{btn.disabled=false;}
+}
 async function verifyAddress(){if(!S.map||!window.google?.maps){$('addressResult').className='alert';$('addressResult').textContent='Google Maps가 아직 로드되지 않았습니다. 먼저 지도 API 연결을 확인해 주세요.';return}const addr=$('fieldAddress').value.trim();if(addr.length<5){$('addressResult').className='alert';$('addressResult').textContent='주소를 조금 더 자세히 입력해 주세요.';return}
-$('verifyAddress').disabled=true;$('addressResult').className='warning';$('addressResult').textContent='주소를 지도 좌표로 확인하고 있습니다…';try{const geocoder=new google.maps.Geocoder();const result=await geocoder.geocode({address:addr});const first=result.results?.[0];if(!first)throw new Error('일치하는 주소를 찾지 못했습니다.');S.verified={lat:first.geometry.location.lat(),lng:first.geometry.location.lng(),address:first.formatted_address,query:addr,accuracy:'geocoded'};renderAddressResult('정확한 건물 위치인지 확인한 뒤 저장하세요.');updateSaveState();}catch(e){S.verified=null;$('addressResult').className='alert';$('addressResult').textContent='주소 확인 실패: '+(e.message||e)+' · Google Cloud에서 Geocoding API 활성화 여부를 확인해 주세요.';updateSaveState()}finally{$('verifyAddress').disabled=false;}}
+$('verifyAddress').disabled=true;$('addressResult').className='warning';$('addressResult').textContent='주소를 지도 좌표로 확인하고 있습니다…';try{const geocoder=new google.maps.Geocoder();const result=await geocoder.geocode({address:addr});const first=result.results?.[0];if(!first)throw new Error('일치하는 주소를 찾지 못했습니다.');S.verified={lat:first.geometry.location.lat(),lng:first.geometry.location.lng(),address:first.formatted_address,query:addr,accuracy:'geocoded'};renderAddressResult('정확한 건물 위치인지 확인한 뒤 저장하세요.');updateSaveState();if($('fieldKind').value==='restaurant'&&$('fieldName').value.trim())findRestaurantOnGoogle();}catch(e){S.verified=null;$('addressResult').className='alert';$('addressResult').textContent='주소 확인 실패: '+(e.message||e)+' · Google Cloud에서 Geocoding API 활성화 여부를 확인해 주세요.';updateSaveState()}finally{$('verifyAddress').disabled=false;}}
 async function savePlace(ev){ev.preventDefault();if($('savePlace').dataset.busy==='yes')return;if(!S.db||!S.editor||!S.verified){$('saveMessage').className='alert';$('saveMessage').textContent='관리자 로그인과 주소 위치 확인을 마친 후 저장할 수 있습니다.';return}
 const trip=tripInfo($('fieldTrip').value);if(!trip){$('saveMessage').className='alert';$('saveMessage').textContent='먼저 새 여행을 등록해 주세요.';return;}
 const f={name:$('fieldName').value.trim(),trip:trip.name,tripId:trip.id,country:selectedCountryName(),countryCode:$('fieldCountry').value,city:$('fieldCity').value.trim(),region:$('fieldRegion').value.trim(),address:$('fieldAddress').value.trim()};
 if(!f.name||!f.address||!f.country||!f.city||!f.region){$('saveMessage').className='alert';$('saveMessage').textContent='장소 이름, 선택한 도시, 주소를 확인해 주세요.';return}
+const enteredRating=$('fieldRating').value.trim();
+if($('fieldKind').value==='restaurant'&&enteredRating&&( !Number.isFinite(Number(enteredRating)) || Number(enteredRating)<0 || Number(enteredRating)>5 || !/^\d+(?:\.\d)?$/.test(enteredRating))){
+ $('saveMessage').className='alert';$('saveMessage').textContent='평점은 0.0~5.0 사이의 숫자로, 소수점 첫째 자리까지 입력해 주세요.';$('fieldRating').focus();return;
+}
 const kind=$('fieldKind').value,id=S.formId||'c'+crypto.randomUUID().replaceAll('-',''),origin=S.formId?lookup(S.formId):null;
-const payload={id,kind,name:f.name,trip:f.trip,tripId:f.tripId,country:f.country,countryCode:f.countryCode,city:f.city,region:regionKey({region:f.region}),address:f.address,lat:S.verified.lat,lng:S.verified.lng,query:S.verified.query||f.address,accuracy:S.verified.accuracy,icon:kind==='hotel'?'🏠':iconFor($('fieldCategory').value),category:kind==='hotel'?'숙소':$('fieldCategory').value,day:kind==='hotel'?$('fieldDay').value.trim():(origin?.day||''),menu:kind==='restaurant'?$('fieldMenu').value.trim():'',price:kind==='restaurant'?$('fieldPrice').value.trim():'',hours:kind==='restaurant'?$('fieldHours').value.trim():'',rating:kind==='restaurant'&&$('fieldRating').value.trim()?Number($('fieldRating').value):null,note:$('fieldNote').value.trim(),jp:origin?.jp||'',deleted:false,updatedAt:S.fireFns.serverTimestamp()};
+const payload={id,kind,name:f.name,trip:f.trip,tripId:f.tripId,country:f.country,countryCode:f.countryCode,city:f.city,region:regionKey({region:f.region}),address:f.address,lat:S.verified.lat,lng:S.verified.lng,query:S.verified.query||f.address,accuracy:S.verified.accuracy,placeId:kind==='restaurant'?(S.verified.placeId||null):null,icon:kind==='hotel'?'🏠':iconFor($('fieldCategory').value),category:kind==='hotel'?'숙소':$('fieldCategory').value,day:kind==='hotel'?$('fieldDay').value.trim():(origin?.day||''),menu:kind==='restaurant'?$('fieldMenu').value.trim():'',price:kind==='restaurant'?$('fieldPrice').value.trim():'',hours:kind==='restaurant'?$('fieldHours').value.trim():'',rating:kind==='restaurant'&&enteredRating?Number(enteredRating):null,note:$('fieldNote').value.trim(),jp:origin?.jp||'',deleted:false,updatedAt:S.fireFns.serverTimestamp()};
 $('savePlace').dataset.busy='yes';$('savePlace').disabled=true;$('saveMessage').className='warning';$('saveMessage').textContent='서버에 저장하고 있습니다…';
-try{await S.fireFns.setDoc(S.fireFns.doc(S.db,'travel_maps','world_travel','places',id),payload);S.overrides.set(id,payload);allMerged();S.formId=id;S.justSaved=true;$('deletePlace').classList.remove('hidden');$('saveMessage').className='verified';$('saveMessage').textContent='저장했습니다.';S.trip=f.tripId;S.region='all';S.food='all';S.query='';S.showHotels=true;$('search').value='';$('showHotels').checked=true;S.focusPending=id;refresh(true);closeEditor();}
+try{await S.fireFns.setDoc(S.fireFns.doc(S.db,'travel_maps','world_travel','places',id),payload);S.overrides.set(id,payload);allMerged();S.formId=id;S.justSaved=true;$('deletePlace').classList.remove('hidden');$('saveMessage').className='verified';$('saveMessage').textContent='저장했습니다.';S.trip=f.tripId;S.region='all';S.food='all';S.openOnly=false;S.query='';S.showHotels=true;$('search').value='';$('showHotels').checked=true;S.focusPending=id;refresh(true);closeEditor();}
 catch(e){$('saveMessage').className='alert';$('saveMessage').textContent='저장 실패: '+e.message+' · 관리자 이메일 또는 Firestore 권한 규칙을 확인해 주세요.';}finally{$('savePlace').dataset.busy='no';updateSaveState();}}
 async function deletePlace(id=S.formId){if($('deletePlace').dataset.busy==='yes')return;id=(typeof id==='string'||typeof id==='number')?String(id):S.formId;const p=lookup(id);if(!id||!p||!S.editor||!S.db)return;if(!await siteConfirm('이 장소를 삭제하시겠습니까?', '삭제 후 다른 기기에서도 목록에서 사라집니다.'))return;
 $('deletePlace').dataset.busy='yes';$('deletePlace').disabled=true;try{const ref=S.fireFns.doc(S.db,'travel_maps','world_travel','places',id);if(BASE.some(x=>String(x.id)===id))await S.fireFns.setDoc(ref,{id:String(id),deleted:true,updatedAt:S.fireFns.serverTimestamp()});else await S.fireFns.deleteDoc(ref);S.overrides.set(id,{...(S.overrides.get(id)||p),deleted:true});allMerged();hideSpot();S.formId=null;S.focusPending=null;S.justSaved=true;$('deletePlace').classList.add('hidden');$('saveMessage').className='verified';$('saveMessage').textContent='장소가 삭제되었습니다.';updateSaveState();closeEditor();}catch(e){$('saveMessage').className='alert';$('saveMessage').textContent='삭제 실패: '+e.message+' · Firestore 규칙과 관리자 권한을 확인해 주세요.';}finally{$('deletePlace').dataset.busy='no';$('deletePlace').disabled=false;}}
@@ -421,11 +778,44 @@ if(!container.childElementCount){const msg=document.createElement('div');msg.cla
 }catch(e){if(mySeq!==seq)return;container.classList.remove('hidden');container.textContent='지역 검색 오류: '+e.message+' · Places API (New) 활성화 여부를 확인하세요.';}},350)});
 input.addEventListener('focus',()=>{if(container.childElementCount)container.classList.remove('hidden')});
 }
+function setMobileNavActive(name){document.querySelectorAll('.bottom-nav .nav-btn').forEach(btn=>{const active=(name==='list'?btn.id==='mobileListNav':btn.id==='mobileMapNav');btn.classList.toggle('active',active);btn.setAttribute('aria-current',active?'page':'false')})}
+function setMobileSheet(size){
+ const sheet=$('mobileSheet');if(!sheet)return;
+ if(!['peek','half','full'].includes(size))size='peek';
+ sheet.dataset.size=size;
+ // Sheet height changes do not switch navigation pages.
+ if(S.view==='map')setMobileNavActive('map');
+ const buttons=sheet.querySelectorAll('[data-sheet]');buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.sheet===size)));
+}
+function initMobileSheet(){
+ const grab=$('sheetGrab'),sheet=$('mobileSheet');if(!grab||!sheet)return;
+ sheet.querySelectorAll('[data-sheet]').forEach(b=>b.addEventListener('click',()=>{if(S.view==='map')setMobileSheet(b.dataset.sheet)}));
+ let startY=0,startSize='peek',active=false;
+ grab.addEventListener('pointerdown',e=>{if(e.button!==0||S.view==='list')return;active=true;startY=e.clientY;startSize=sheet.dataset.size||'half';grab.setPointerCapture(e.pointerId);});
+ grab.addEventListener('pointerup',e=>{if(!active)return;active=false;const dy=e.clientY-startY;if(Math.abs(dy)<28){setMobileSheet(startSize==='peek'?'half':startSize==='half'?'full':'half');return}const sizes=['peek','half','full'];const idx=sizes.indexOf(startSize);setMobileSheet(sizes[Math.max(0,Math.min(2,idx+(dy<0?1:-1)))]);});
+ grab.addEventListener('pointercancel',()=>{active=false});
+ grab.addEventListener('keydown',e=>{if(S.view==='list')return;if(e.key==='ArrowUp'||e.key==='ArrowDown'||e.key==='Enter'||e.key===' '){e.preventDefault();const sizes=['peek','half','full'];const idx=sizes.indexOf(sheet.dataset.size);setMobileSheet(sizes[Math.max(0,Math.min(2,idx+((e.key==='ArrowDown')?-1:1)))])}});
+ // Card and map controls are delegated to the app's existing document-level handler.
+}
 function initEvents(){
 $('welcomeCountry').addEventListener('change',fillWelcomeCities);
 $('welcomeStart').addEventListener('click',()=>{const id=$('welcomeCity').value;if(!S.trips.has(id))return;chooseCity(id);closeWelcome()});
 $('welcomeClose').addEventListener('click',closeWelcome);
-document.querySelectorAll('.nav-btn').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
+document.querySelectorAll('.nav-btn[data-view]').forEach(b=>b.addEventListener('click',()=>{showView('map');setMobileSheet('peek');setMobileNavActive('map');$('mobileListTitle').textContent='🍽️ 주변 식당 목록'}));
+if($('mobileListNav'))$('mobileListNav').addEventListener('click',()=>{showView('list');renderLists();setMobileNavActive('list');const list=$('listContent');if(list)list.scrollTop=0;});
+if($('mobileManageNav'))$('mobileManageNav').addEventListener('click',()=>{if(S.editor)openAction();else openAuth()});
+initMobileSheet();
+function toggleMobileFilter(open){
+ const bar=document.querySelector('.bar');if(!bar)return;
+ bar.classList.toggle('filters-expanded',open);
+ $('mobileFiltersToggle').setAttribute('aria-expanded',String(open));
+ if(open){bar.setAttribute('role','dialog');bar.setAttribute('aria-modal','true');bar.setAttribute('aria-label','식당 필터');$('mobileFilterClose').focus();}
+ else{bar.removeAttribute('role');bar.removeAttribute('aria-modal');bar.removeAttribute('aria-label');$('mobileFiltersToggle').focus();}
+}
+if($('mobileFiltersToggle'))$('mobileFiltersToggle').addEventListener('click',()=>toggleMobileFilter(true));
+$('mobileFilterClose').addEventListener('click',()=>toggleMobileFilter(false));
+$('mobileFilterApply').addEventListener('click',()=>toggleMobileFilter(false));
+$('mobileFilterReset').addEventListener('click',()=>{S.region='all';S.food='all';S.openOnly=false;S.favoritesOnly=false;S.memosOnly=false;refresh(true);});
 $('regions').addEventListener('click',e=>{const b=e.target.closest('[data-region]');if(b){S.region=b.dataset.region;hideSpot();refresh(true)}});$('foods').addEventListener('click',e=>{const b=e.target.closest('[data-food]');if(b){S.food=b.dataset.food;hideSpot();refresh(true)}});
 $('tripSelect').addEventListener('change',e=>chooseCity(e.target.value));
 function runPlaceSearch(){
@@ -437,9 +827,29 @@ function runPlaceSearch(){
 $('search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();runPlaceSearch();$('search').blur();}});
 $('runSearch').addEventListener('click',runPlaceSearch);
 $('clearSearch').addEventListener('click',()=>{$('search').value='';runPlaceSearch();});
-$('deleteCity').addEventListener('click',deleteCity);$('deleteRegion').addEventListener('click',deleteRegion);$('reset').addEventListener('click',()=>{S.region='all';S.food='all';S.query='';S.trip=S.trip;S.showHotels=true;$('search').value='';$('showHotels').checked=true;hideSpot();refresh(true)});
+$('favoritesOnly').addEventListener('change',e=>{if(e.target.checked&&!S.editor){e.target.checked=false;openAuth();return}S.favoritesOnly=e.target.checked;hideSpot();refresh(true)});
+$('memosOnly').addEventListener('change',e=>{if(e.target.checked&&!S.editor){e.target.checked=false;openAuth();return}S.memosOnly=e.target.checked;hideSpot();refresh(true)});
+$('openNowOnly').addEventListener('change',e=>{S.openOnly=e.target.checked;visibleOpenSignature=restaurants().map(p=>p.id).join('|');hideSpot();refresh(true);if(S.openOnly){syncServerClock();maybeRefreshHoursSlot();}});
+let visibleOpenSignature='';updateMapClock();setInterval(updateMapClock,1000);setInterval(()=>{{const d=Math.floor((Date.now()+S.clockOffsetMs)/60000);if(d!==lastMinute){lastMinute=d;if(S.openOnly){visibleOpenSignature=restaurants().map(p=>p.id).join('|');refresh(false);}maybeRefreshHoursSlot();}}},15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){syncServerClock();maybeRefreshHoursSlot();}});
+syncServerClock().then(maybeRefreshHoursSlot);
+$('deleteCity').addEventListener('click',deleteCity);$('deleteRegion').addEventListener('click',deleteRegion);$('reset').addEventListener('click',()=>{S.region='all';S.food='all';S.openOnly=false;S.favoritesOnly=false;S.memosOnly=false;S.query='';S.trip=S.trip;S.showHotels=true;$('search').value='';$('showHotels').checked=true;hideSpot();refresh(true)});
 $('showHotels').addEventListener('change',e=>{S.showHotels=e.target.checked;refresh(true)});
-document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const act=b.dataset.act,id=b.dataset.id;if(act==='map')placeOnMap(id);if(act==='edit')openEditor(id)});
+// A cached deep link opens immediately. Otherwise resolve Google review URL on demand.
+// Open the new tab synchronously to avoid mobile popup blocking during an async request.
+document.addEventListener('click',e=>{
+ const a=e.target.closest('a[data-review-id]');if(!a)return;
+ const p=lookup(a.dataset.reviewId);if(!p)return;
+ const current=liveRatings.get(String(p.id));
+ if(current?.slot===slotFor(p)&&current.reviewsURI)return;
+ if(!window.google?.maps?.importLibrary)return;
+ e.preventDefault();
+ const fallback=a.href;
+ const tab=window.open('about:blank','_blank');
+ if(tab){tab.opener=null;try{tab.document.title='Google 후기 연결 중';tab.document.body.textContent='Google 후기 페이지로 연결 중입니다…';}catch(_){}}
+ openReviewTab(p,tab,fallback);
+});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const act=b.dataset.act,id=b.dataset.id;if(act==='map')placeOnMap(id);if(act==='edit')openEditor(id);if(act==='favorite')toggleFavorite(id);if(act==='memo')openPersonalMemo(id)});
 $('addBtn').addEventListener('click',openAction);$('loginBtn').addEventListener('click',openAuth);
 $('actionClose').addEventListener('click',closeAction);$('makeTripFromAction').addEventListener('click',openTrip);$('makePlaceFromAction').addEventListener('click',()=>{closeAction();openEditor()});
 
@@ -453,9 +863,10 @@ $('createRegion').addEventListener('click',registerRegion);
 // City selection now uses registered-city dropdown; autocomplete remains in city-registration dialog.
 bindRegionSearch();
 
-$('editorClose').addEventListener('click',closeEditor);$('fieldKind').addEventListener('change',updateKind);$('showAddCategory').addEventListener('click',()=>{$('categoryAddPanel').classList.toggle('hidden');});$('createCategory').addEventListener('click',saveCategory);$('fieldAddress').addEventListener('input',invalidateAddress);$('fieldName').addEventListener('input',updateSaveState);$('fieldRegion').addEventListener('change',updateSaveState);$('placeForm').addEventListener('submit',savePlace);$('verifyAddress').addEventListener('click',verifyAddress);$('deletePlace').addEventListener('click',()=>deletePlace(S.formId));
+$('editorClose').addEventListener('click',closeEditor);$('fieldKind').addEventListener('change',updateKind);$('showAddCategory').addEventListener('click',()=>{$('categoryAddPanel').classList.toggle('hidden');});$('createCategory').addEventListener('click',saveCategory);$('fieldAddress').addEventListener('input',invalidateAddress);$('fieldName').addEventListener('input',()=>{if(S.verified?.placeId){S.verified.placeId=null;setGoogleRatingFeedback('식당 이름이 변경됐습니다. Google 장소를 다시 선택해 주세요.','warning')}updateSaveState()});$('fieldRegion').addEventListener('change',updateSaveState);$('placeForm').addEventListener('submit',savePlace);$('verifyAddress').addEventListener('click',verifyAddress);$('findGooglePlace').addEventListener('click',findRestaurantOnGoogle);$('deletePlace').addEventListener('click',()=>deletePlace(S.formId));
+$('personalMemoClose').addEventListener('click',closePersonalMemo);$('personalMemoViewClose').addEventListener('click',closePersonalMemo);$('personalMemoEdit').addEventListener('click',()=>setPersonalMemoMode('edit'));$('personalMemoCancel').addEventListener('click',cancelPersonalMemoEdit);$('personalMemoForm').addEventListener('submit',submitPersonalMemo);
 $('authClose').addEventListener('click',closeAuth);$('googleSignIn').addEventListener('click',googleLogin);$('signOut').addEventListener('click',async()=>{if(S.auth)await S.authFns.signOut(S.auth);closeAuth()});
-window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('.modal-overlay.open'))hideSpot()});
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.bar.filters-expanded')){toggleMobileFilter(false);return}if(e.key==='Escape'&&!document.querySelector('.modal-overlay.open'))hideSpot()});
 }
 fillCountries();initEvents();refresh(true);startMap();initFirebase();
 })();
