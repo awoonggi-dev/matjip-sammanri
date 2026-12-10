@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#173c50">
+<meta name="theme-color" content="#eaf4fa">
+<meta name="color-scheme" content="light">
 <meta name="robots" content="noindex,nofollow">
 <title>맛집찾아삼만리 · 국가·도시별 맛집 지도</title>
 <link rel="preconnect" href="https://maps.googleapis.com">
@@ -287,10 +288,39 @@
  body[data-view="list"] .main .map-panel,body[data-view="list"] .main .stay-panel,body[data-view="list"] .main .mobile-sheet{display:none!important}
  body[data-view="map"] .main .list-panel{display:none!important}
 }
+
+/* v37: brighter mobile styling, truly full-width map, stepwise restaurant sheet. */
+:root{color-scheme:light;--bg:#f4f9fc;--ink:#18364c;--navy:#176f8e;--line:#dbe8f0}
+.place-name-focus{appearance:none;border:0;background:transparent;padding:2px 1px;color:inherit;font-size:inherit;font-weight:inherit;line-height:inherit;text-align:left;cursor:pointer;text-decoration:none;min-height:36px;flex:0 1 auto}
+.place-name-focus:hover,.place-name-focus:focus-visible{color:#136f9a;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:900px){
+ html,body{color-scheme:light;background:#f6fafe!important}
+ body{width:100%;min-width:0}
+ .header{background:linear-gradient(105deg,#e1f3fa,#f7fbff)!important;color:#143b54!important;border-bottom:1px solid #d8e9f1;box-shadow:0 2px 8px #244d6412}
+ .header .brand h1{color:#173e58!important}
+ .header .beta{background:#fff!important;color:#20748d!important;border-color:#c9e2ec!important}
+ .header-btn{background:#fff!important;color:#205c78!important;border:1px solid #bfdbe8!important}
+ .bar,.summary{background:#fff!important;color:#193e52!important}
+ .quick-filters,.bar .quick-filters{background:#fff!important}
+ .quick-filter{background:#f9fcff!important;color:#31576e!important;border-color:#d5e4ee!important}
+ .quick-filter:has(input:checked){background:#e6f2ff!important;color:#175895!important}
+ .main{display:block;width:100%!important;min-width:0!important;max-width:none!important;margin:0!important;flex:1 1 auto!important}
+ .main .map-panel{width:100%!important;min-width:0!important;max-width:none!important;margin:0!important;background:#fff!important}
+ .map-wrap,#map{width:100%!important;min-width:0!important;left:0!important;right:0!important}
+ .map-top{background:#fff!important}
+ .map-count,.map-live-clock{background:#eaf6fa!important;color:#245a72!important}
+ .bottom-nav{background:#fff!important;border-top:1px solid #dbe9f1}
+ .nav-btn{color:#587a8f!important}.nav-btn.active{color:#126b94!important;background:#eaf5fc!important}
+ .mobile-sheet{background:#fff!important;border-color:#d7e7ef!important;box-shadow:0 -7px 23px #183f5b20!important}
+ .sheet-heading{background:#fff!important;color:#1c465e!important}
+ .sheet-size-btn{background:#edf7fc!important;border-color:#c8e1ec!important;color:#246783!important;min-width:42px;min-height:36px}
+ .place-name-focus{min-height:40px;color:#193e59!important}
+ .search input{background:#f6fafd!important;color:#193e54!important}
+}
 </style>
 </head>
 <body data-view="map">
-<header class="header"><div class="header-inner"><div class="brand"><div class="eyebrow">TRAVEL MAP · 여행을 더 편하게</div><h1>🌏 맛집찾아삼만리 <span class="beta">PWA v36</span></h1></div><div class="header-actions"><button class="header-btn secondary" id="pwaInstallBtn" hidden type="button" aria-label="앱 설치">⬇ 앱 설치</button><button class="header-btn secondary" id="loginBtn" type="button">관리자 로그인</button><button class="header-btn" id="addBtn" type="button"><span class="plus">＋</span> 등록</button></div></div></header>
+<header class="header"><div class="header-inner"><div class="brand"><div class="eyebrow">TRAVEL MAP · 여행을 더 편하게</div><h1>🌏 맛집찾아삼만리 <span class="beta">PWA v37</span></h1></div><div class="header-actions"><button class="header-btn secondary" id="pwaInstallBtn" hidden type="button" aria-label="앱 설치">⬇ 앱 설치</button><button class="header-btn secondary" id="loginBtn" type="button">관리자 로그인</button><button class="header-btn" id="addBtn" type="button"><span class="plus">＋</span> 등록</button></div></div></header>
 <div class="bar"><div class="bar-inner"><div class="mobile-filter-top"><strong>☷ 필터</strong><button type="button" id="mobileFilterClose" aria-label="필터 닫기">×</button></div><button type="button" id="mobileFiltersToggle" class="mobile-filter-toggle" aria-expanded="false" aria-controls="regions foods openNowOnly">⚙️ 상세 필터 <span>▾</span></button>
   <div class="travel-row"><div class="travel-title">국가 · 도시</div><div class="travel-inputs"><select class="trip-picker" id="tripSelect" aria-label="국가와 도시 선택"><option value="okinawa">오키나와</option></select><button class="reset" type="button" id="reset">↻ 초기화</button><button class="outline-btn danger-btn hidden" type="button" id="deleteCity" title="선택한 등록 도시 삭제" aria-label="선택한 도시 삭제">🗑 도시 삭제</button></div><div id="travelLabel" class="travel-active-city">일본 · 오키나와 광역권</div></div>
   <div class="search"><span class="magnify">⌕</span><input id="search" type="search" placeholder="검색어 입력 후 Enter" aria-label="장소 검색" enterkeyhint="search"><button type="button" class="clear" id="clearSearch" aria-label="검색어 지우기">×</button><button type="button" class="search-submit" id="runSearch" aria-label="검색 실행">검색</button></div>
@@ -310,7 +340,7 @@
 <section class="panel map-panel" id="mapPanel"><div class="map-top"><h2>🗺️ 지도 보기</h2><div class="map-head-right"><span class="map-count" id="mapCount">전체 43곳</span><div class="map-live-clock" id="mapLiveClock" role="timer" aria-label="현지 현재 시간"><span class="map-clock-label" id="mapClockLabel">현지 시간</span><time class="map-clock-time" id="mapClockTime">--:--:--</time></div></div></div><div class="map-wrap" id="mapWrap"><div class="map-frame" id="map"></div><div class="map-placeholder" id="mapPlaceholder"><div class="map-help"><div class="big">🗺️</div><h3>구글지도 연결 준비</h3><p id="mapPlaceholderText">이번 테스트 파일을 배포하기 전에 Google Maps API 키를 설정해 주세요. 목록과 검색은 키 없이 확인할 수 있습니다.</p></div></div><div class="map-no-results hidden" id="mapNoResults" role="status">검색 결과가 지도에 없습니다. 다른 검색어를 입력해 주세요.</div><div class="spot-card" id="spotCard"></div></div><div class="map-foot"><label><input type="checkbox" id="showHotels" checked> 🏠 숙소 함께 표시</label><small>⚠ 기존 일부 식당 핀은 대략 위치입니다.</small></div></section>
 <section class="mobile-sheet" id="mobileSheet" data-size="peek" aria-label="지도 위 식당 목록">
  <div class="sheet-grab" id="sheetGrab" role="button" tabindex="0" aria-label="식당 목록 높이 조절. 위로 밀면 확대, 아래로 밀면 축소"><span class="sheet-handle"></span></div>
- <div class="sheet-heading"><div><strong id="mobileListTitle">🍽️ 주변 식당 목록</strong><span id="sheetCount" class="sheet-count">41곳</span></div><div class="sheet-controls"><button type="button" class="sheet-size-btn" data-sheet="peek" aria-label="지도 크게 보기">▾</button><button type="button" class="sheet-size-btn" data-sheet="full" aria-label="목록 크게 보기">▴</button></div></div>
+ <div class="sheet-heading"><div><strong id="mobileListTitle">🍽️ 주변 식당 목록</strong><span id="sheetCount" class="sheet-count">41곳</span></div><div class="sheet-controls"><button type="button" class="sheet-size-btn" data-sheet="peek" aria-label="목록 한 단계 내리기">▾</button><button type="button" class="sheet-size-btn" data-sheet="full" aria-label="목록 한 단계 올리기">▴</button></div></div>
  <div class="sheet-scroller" id="sheetScroller"><div id="mobileListContent"></div><section id="mobileStaySection"><h3 class="sheet-stay-title">🏠 숙소</h3><div id="mobileStayContent"></div></section></div>
 </section>
 <section class="panel stay-panel" id="stayPanel"><div class="panel-head"><h2>🏠 숙소</h2><span id="stayCount" class="side">2곳</span></div><div id="stayContent" class="stay-content"></div></section>
