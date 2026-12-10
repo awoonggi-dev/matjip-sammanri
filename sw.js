@@ -1,5 +1,5 @@
-/* 맛집찾아삼만리 PWA service worker - v37 */
-const CACHE = 'matjip-shell-v37-mobilefilterfix-20261210';
+/* 맛집찾아삼만리 PWA service worker - v38 */
+const CACHE = 'matjip-shell-v38-mobilefilterfix-20261210';
 const PRECACHE = ['./offline.html','./app.js','./data.js','./countries.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRECACHE)).then(()=>self.skipWaiting()));
