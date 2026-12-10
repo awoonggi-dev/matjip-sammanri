@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.rose_umbrella.twa",
+        "sha256_cert_fingerprints": ["B9:B1:71:23:D7:9A:88:89:40:1D:FD:48:F9:9C:ED:B5:CC:72:B8:FE:FF:EE:F4:38:20:02:41:1C:57:A3:2B:E6"]
+      }
+    }]
