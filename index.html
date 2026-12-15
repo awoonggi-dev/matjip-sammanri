@@ -380,36 +380,33 @@
  body[data-view="stays"] .quick-filters{display:none!important}
 }
 
-/* v39 - prevent Google Places results from overlapping subsequent editor fields */
+/* v40: reserve the real navigation height and leave the last edit action reachable. */
 #editorOverlay .modal{min-width:0;overflow-x:hidden;overscroll-behavior:contain}
 #placeForm,#placeForm .field,#restaurantFields,#hotelFields{min-width:0;max-width:100%}
-#googlePlaceCandidates.google-place-candidates:not(.hidden){
- display:flex!important;flex-direction:column;gap:7px;position:relative;
- width:100%;min-width:0;max-width:100%;max-height:220px;
- overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
- margin-top:6px;padding:4px 3px 6px;flex:none;
- border-radius:10px;background:#f6fafc;box-sizing:border-box;
-}
-#googlePlaceCandidates .google-place-candidate{
- display:flex;flex-direction:column;justify-content:center;align-items:stretch;
- flex:0 0 auto;min-height:0;max-width:100%;width:100%;
- padding:11px 12px;border-radius:11px;white-space:normal;
- overflow-wrap:anywhere;word-break:keep-all;line-height:1.4;
- box-sizing:border-box;text-align:left;
-}
-#googlePlaceCandidates .candidate-name{display:block;font-size:13px;font-weight:850;color:#1c4657}
-#googlePlaceCandidates .candidate-address{display:block;margin-top:3px;font-size:11px;font-weight:500;color:#57727e;line-height:1.45}
-#googleRatingFeedback{overflow-wrap:anywhere}
-#regionCreateFeedback,#saveMessage{overflow-wrap:anywhere;white-space:normal}
+#restaurantFields .two{align-items:start}
+#regionCreateFeedback,#saveMessage,#addressResult{overflow-wrap:anywhere;white-space:normal}
+#addressResult{margin-top:3px}
 @media(max-width:900px){
+ html,body{height:100%;min-height:0!important}
+ body{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+ .main{position:relative!important;flex:1 1 0!important;min-height:0!important;min-width:0!important;overflow:hidden!important;margin:0!important;padding:0!important}
+ .bottom-nav{position:relative!important;inset:auto!important;flex:0 0 auto!important;min-width:0!important;width:100%!important;box-sizing:border-box;padding-bottom:max(8px,env(safe-area-inset-bottom))!important}
+ body[data-view="map"] .mobile-sheet,body[data-view="stays"] .mobile-sheet{
+   position:fixed!important;left:0!important;right:0!important;
+   bottom:calc(var(--mobile-nav-height, 76px) + 6px)!important;
+   max-height:calc(100dvh - var(--mobile-nav-height, 76px) - 16px)!important;
+   box-sizing:border-box;overflow:hidden!important;
+ }
+ body[data-view="map"] .mobile-sheet[data-size="full"],body[data-view="stays"] .mobile-sheet[data-size="full"]{height:calc(100dvh - var(--mobile-nav-height, 76px) - 72px)!important}
+ .mobile-sheet .sheet-scroller{min-height:0!important;overflow-y:auto!important;padding-bottom:24px!important;scroll-padding-bottom:24px;box-sizing:border-box}
+ body[data-view="list"] .main .list-panel .list-content{padding-bottom:28px!important;scroll-padding-bottom:28px}
+ #mobileListContent .edit-mini,#listContent .edit-mini,#mobileStayContent .edit-mini{display:inline-flex;align-items:center;min-height:44px;padding:10px 4px;font-size:12px}
  #editorOverlay .modal{padding-bottom:max(22px,env(safe-area-inset-bottom))}
- #googlePlaceCandidates.google-place-candidates:not(.hidden){max-height:190px}
- #googlePlaceCandidates .google-place-candidate{padding:10px;min-height:54px}
 }
 </style>
 </head>
 <body data-view="map">
-<header class="header"><div class="header-inner"><div class="brand"><div class="eyebrow">TRAVEL MAP · 여행을 더 편하게</div><h1>🌏 맛집찾아삼만리 <span class="beta">PWA v39.1</span></h1></div><div class="header-actions"><button class="header-btn secondary" id="pwaInstallBtn" hidden type="button" aria-label="앱 설치">⬇ 앱 설치</button><button class="header-btn secondary" id="loginBtn" type="button">관리자 로그인</button><button class="header-btn" id="addBtn" type="button"><span class="plus">＋</span> 등록</button></div></div></header>
+<header class="header"><div class="header-inner"><div class="brand"><div class="eyebrow">TRAVEL MAP · 여행을 더 편하게</div><h1>🌏 맛집찾아삼만리 <span class="beta">PWA v40</span></h1></div><div class="header-actions"><button class="header-btn secondary" id="pwaInstallBtn" hidden type="button" aria-label="앱 설치">⬇ 앱 설치</button><button class="header-btn secondary" id="loginBtn" type="button">관리자 로그인</button><button class="header-btn" id="addBtn" type="button"><span class="plus">＋</span> 등록</button></div></div></header>
 <div class="bar"><div class="bar-inner"><div class="mobile-filter-top"><strong>☷ 필터</strong><button type="button" id="mobileFilterClose" aria-label="필터 닫기">×</button></div><button type="button" id="mobileFiltersToggle" class="mobile-filter-toggle" aria-expanded="false" aria-controls="regions foods openNowOnly">⚙️ 상세 필터 <span>▾</span></button>
   <div class="travel-row"><div class="travel-title">국가 · 도시</div><div class="travel-inputs"><select class="trip-picker" id="tripSelect" aria-label="국가와 도시 선택"><option value="okinawa">오키나와</option></select><button class="reset" type="button" id="reset">↻ 초기화</button><button class="outline-btn danger-btn hidden" type="button" id="deleteCity" title="선택한 등록 도시 삭제" aria-label="선택한 도시 삭제">🗑 도시 삭제</button></div><div id="travelLabel" class="travel-active-city">일본 · 오키나와 광역권</div></div>
   <div class="search"><span class="magnify">⌕</span><input id="search" type="search" placeholder="검색어 입력 후 Enter" aria-label="장소 검색" enterkeyhint="search"><button type="button" class="clear" id="clearSearch" aria-label="검색어 지우기">×</button><button type="button" class="search-submit" id="runSearch" aria-label="검색 실행">검색</button></div>
@@ -450,8 +447,8 @@
 <div class="section-divider"></div>
 <div class="field" id="categoryField"><div class="category-label-row"><label for="fieldCategory">음식 종류</label><button type="button" class="category-add-btn hidden" id="showAddCategory">+ 종류 추가</button></div><select id="fieldCategory"><option value="가정식">🍚 가정식</option><option value="고기">🥩 고기</option><option value="면류">🍜 면류</option><option value="해산물">🐟 해산물</option><option value="향토요리">🍽️ 향토요리</option><option value="카페">☕ 카페</option><option value="피자">🍕 피자</option><option value="기타">📍 기타</option></select><div id="categoryAddPanel" class="category-add-panel hidden"><label for="newCategoryName">새 음식 종류</label><div class="category-create-row"><input id="newCategoryName" maxlength="30" placeholder="예: 분식, 한식, 디저트" aria-label="새 음식 종류"><select id="newCategoryIcon" aria-label="음식 종류 아이콘"><option value="🍽️">🍽️</option><option value="🥟">🥟</option><option value="🍗">🍗</option><option value="🍱">🍱</option><option value="🥘">🥘</option><option value="🍔">🍔</option><option value="🍰">🍰</option><option value="🍣">🍣</option><option value="🍜">🍜</option><option value="🧁">🧁</option></select><button type="button" class="outline-btn" id="createCategory">추가</button></div><div id="categoryFeedback" class="hint" aria-live="polite"></div></div></div></div>
 <div class="field"><label for="fieldAddress">주소 *</label><input id="fieldAddress" placeholder="예: 서울특별시 성동구 연무장길 17" maxlength="300" required></div>
-<div class="field"><button type="button" class="outline-btn" id="verifyAddress">📍 주소 확인 · 지도 좌표 찾기</button><div class="hint">주소 확인 후 나온 위치를 검토하고 저장해 주세요. Google Cloud에서 Geocoding API를 활성화해야 합니다.</div><div id="addressResult" class="hidden"></div></div>
-<div id="restaurantFields"><div class="field"><label for="fieldMenu">대표 메뉴</label><input id="fieldMenu" maxlength="160" placeholder="예: 삼겹살 · 김치찌개"></div><div class="two"><div class="field"><label for="fieldPrice">1인 가격</label><input id="fieldPrice" maxlength="80" placeholder="예: ₩10,000~20,000"></div><div class="field"><label for="fieldRating">⭐ 예비 평점 (선택, 0.0~5.0)</label><input id="fieldRating" type="number" inputmode="decimal" min="0" max="5" step="0.1" placeholder="예: 4.3" aria-describedby="fieldRatingHint"><div id="fieldRatingHint" class="inline-note">Google 평점을 우선 표시합니다. 이 숫자는 조회 실패 시 사용할 예비 평점입니다.</div></div></div><div class="field"><button type="button" class="outline-btn" id="findGooglePlace">🔎 Google 식당 검색 · 평점 연결</button><div class="hint" id="googleRatingFeedback" aria-live="polite">식당명을 입력하고 Google 장소를 선택하면 평점이 자동 연결됩니다.</div><div class="google-place-candidates hidden" id="googlePlaceCandidates" role="listbox"></div></div><div class="field"><label for="fieldHours">영업시간 · 휴무일</label><input id="fieldHours" maxlength="160" placeholder="예: 11:00~21:00 / 월요일 휴무"></div></div>
+<div class="field"><button type="button" class="outline-btn" id="verifyAddress">📍 주소 확인 · 지도 좌표 찾기</button><div class="hint">주소를 정확하게 입력해 주세요. 저장 시 자동으로 주소를 확인합니다. 지도에서 상세 주소를 확인할 수 없으면 저장되지 않습니다.</div><div id="addressResult" class="hidden" role="status" aria-live="polite"></div></div>
+<div id="restaurantFields"><div class="field"><label for="fieldMenu">대표 메뉴</label><input id="fieldMenu" maxlength="160" placeholder="예: 삼겹살 · 김치찌개"></div><div class="two"><div class="field"><label for="fieldPrice">1인 가격</label><input id="fieldPrice" maxlength="80" placeholder="예: ₩10,000~20,000"></div><div class="field"><label for="fieldRating">⭐ 예비 평점 (선택, 0.0~5.0)</label><input id="fieldRating" type="number" inputmode="decimal" min="0" max="5" step="0.1" placeholder="예: 4.3" aria-describedby="fieldRatingHint"><div id="fieldRatingHint" class="inline-note">Google 평점을 조회할 수 없는 경우 사용할 예비 평점입니다.</div></div></div><div class="field"><label for="fieldHours">영업시간 · 휴무일</label><input id="fieldHours" maxlength="160" placeholder="예: 11:00~21:00 / 월요일 휴무"></div></div>
 <div id="hotelFields" class="hidden"><div class="field"><label for="fieldDay">숙박 기간</label><input id="fieldDay" maxlength="100" placeholder="예: 2026.12.30 ~ 2027.01.02"></div></div>
 <div class="field"><label for="fieldNote">추가 메모</label><textarea id="fieldNote" maxlength="500" placeholder="예: 예약 필수, 웨이팅 30분, 주차 불가"></textarea></div>
 <div id="saveMessage" class="hidden"></div><div class="modal-actions"><button type="submit" class="primary-btn" id="savePlace" disabled>서버에 저장하기</button><button type="button" class="outline-btn danger-btn hidden" id="deletePlace">삭제</button></div>
@@ -462,7 +459,7 @@
 <script src="./config.js"></script>
 <script src="./data.js"></script>
 <script src="./countries.js"></script>
-<script src="./app.js"></script>
+<script src="./app.js?v=40"></script>
 <script src="./pwa.js"></script>
 </body>
 </html>
