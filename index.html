@@ -379,10 +379,37 @@
  body[data-view="stays"] .mobile-sheet .stay-card .btn-row{margin-top:8px!important}
  body[data-view="stays"] .quick-filters{display:none!important}
 }
+
+/* v39 - prevent Google Places results from overlapping subsequent editor fields */
+#editorOverlay .modal{min-width:0;overflow-x:hidden;overscroll-behavior:contain}
+#placeForm,#placeForm .field,#restaurantFields,#hotelFields{min-width:0;max-width:100%}
+#googlePlaceCandidates.google-place-candidates:not(.hidden){
+ display:flex!important;flex-direction:column;gap:7px;position:relative;
+ width:100%;min-width:0;max-width:100%;max-height:220px;
+ overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+ margin-top:6px;padding:4px 3px 6px;flex:none;
+ border-radius:10px;background:#f6fafc;box-sizing:border-box;
+}
+#googlePlaceCandidates .google-place-candidate{
+ display:flex;flex-direction:column;justify-content:center;align-items:stretch;
+ flex:0 0 auto;min-height:0;max-width:100%;width:100%;
+ padding:11px 12px;border-radius:11px;white-space:normal;
+ overflow-wrap:anywhere;word-break:keep-all;line-height:1.4;
+ box-sizing:border-box;text-align:left;
+}
+#googlePlaceCandidates .candidate-name{display:block;font-size:13px;font-weight:850;color:#1c4657}
+#googlePlaceCandidates .candidate-address{display:block;margin-top:3px;font-size:11px;font-weight:500;color:#57727e;line-height:1.45}
+#googleRatingFeedback{overflow-wrap:anywhere}
+#regionCreateFeedback,#saveMessage{overflow-wrap:anywhere;white-space:normal}
+@media(max-width:900px){
+ #editorOverlay .modal{padding-bottom:max(22px,env(safe-area-inset-bottom))}
+ #googlePlaceCandidates.google-place-candidates:not(.hidden){max-height:190px}
+ #googlePlaceCandidates .google-place-candidate{padding:10px;min-height:54px}
+}
 </style>
 </head>
 <body data-view="map">
-<header class="header"><div class="header-inner"><div class="brand"><div class="eyebrow">TRAVEL MAP · 여행을 더 편하게</div><h1>🌏 맛집찾아삼만리 <span class="beta">PWA v38</span></h1></div><div class="header-actions"><button class="header-btn secondary" id="pwaInstallBtn" hidden type="button" aria-label="앱 설치">⬇ 앱 설치</button><button class="header-btn secondary" id="loginBtn" type="button">관리자 로그인</button><button class="header-btn" id="addBtn" type="button"><span class="plus">＋</span> 등록</button></div></div></header>
+<header class="header"><div class="header-inner"><div class="brand"><div class="eyebrow">TRAVEL MAP · 여행을 더 편하게</div><h1>🌏 맛집찾아삼만리 <span class="beta">PWA v39.1</span></h1></div><div class="header-actions"><button class="header-btn secondary" id="pwaInstallBtn" hidden type="button" aria-label="앱 설치">⬇ 앱 설치</button><button class="header-btn secondary" id="loginBtn" type="button">관리자 로그인</button><button class="header-btn" id="addBtn" type="button"><span class="plus">＋</span> 등록</button></div></div></header>
 <div class="bar"><div class="bar-inner"><div class="mobile-filter-top"><strong>☷ 필터</strong><button type="button" id="mobileFilterClose" aria-label="필터 닫기">×</button></div><button type="button" id="mobileFiltersToggle" class="mobile-filter-toggle" aria-expanded="false" aria-controls="regions foods openNowOnly">⚙️ 상세 필터 <span>▾</span></button>
   <div class="travel-row"><div class="travel-title">국가 · 도시</div><div class="travel-inputs"><select class="trip-picker" id="tripSelect" aria-label="국가와 도시 선택"><option value="okinawa">오키나와</option></select><button class="reset" type="button" id="reset">↻ 초기화</button><button class="outline-btn danger-btn hidden" type="button" id="deleteCity" title="선택한 등록 도시 삭제" aria-label="선택한 도시 삭제">🗑 도시 삭제</button></div><div id="travelLabel" class="travel-active-city">일본 · 오키나와 광역권</div></div>
   <div class="search"><span class="magnify">⌕</span><input id="search" type="search" placeholder="검색어 입력 후 Enter" aria-label="장소 검색" enterkeyhint="search"><button type="button" class="clear" id="clearSearch" aria-label="검색어 지우기">×</button><button type="button" class="search-submit" id="runSearch" aria-label="검색 실행">검색</button></div>

@@ -10,6 +10,8 @@ const initialSavedCity=getSavedCity();
 const S={savedCity:initialSavedCity,tripListReady:false,welcomeHandled:false,trip:'okinawa', trips:new Map([['okinawa',{id:'okinawa',name:'오키나와',city:'오키나와',country:'일본',countryCode:'JP',isArea:true,lat:26.49,lng:127.82}]]), geoSeq:0, geoTimer:null, geoToken:null, placesLib:null,tripGeo:null,region:'all',food:'all',openOnly:false,favoritesOnly:false,memosOnly:false,personal:new Map(),personalUnsub:null,personalLoaded:false,personalDocId:null,clockOffsetMs:0,clockSource:'device',query:'',view:'map',showHotels:true,merged:BASE.slice(),overrides:new Map(),customCategories:[],registeredRegions:[],justSaved:false,map:null,mapLoading:false,markers:[],selectedId:null,focusPending:null,formId:null,verified:null,db:null,auth:null,fireFns:null,authFns:null,user:null,editor:false,serverConnected:false};
 // Region names are geographic only. Accept legacy dated labels from Firestore.
 function regionKey(place){return String(place.region||'').trim().replace(/^\d{1,2}\s*\/\s*\d{1,2}\s*/, '').trim();}
+// Region documents store the geographic label in name, not region.
+const registeredRegionKey=r=>regionKey({region:r.name??r.region??''});
 const isHotel=p=>p.kind==='hotel';
 const placeTripId=p=>p.tripId||((p.trip==='오키나와 여행'||p.trip==='오키나와여행')?'okinawa':p.trip);
 const current=()=>S.merged.filter(p=>placeTripId(p)===S.trip);
@@ -364,7 +366,7 @@ function renderRegionChoiceGrid(){
 function invalidateLocationParts(){for(const id of ['fieldCity','fieldRegion']){$(id).value='';$(id).dataset.verified='no'};for(const id of ['citySuggestions']){$(id).classList.add('hidden');$(id).replaceChildren()};invalidateAddress();}
 
 function regionLabel(region){return regionKey({region});}
-function regionOptions(){return [...new Set([...current().map(regionKey),...S.registeredRegions.filter(r=>r.tripId===S.trip).map(r=>regionKey(r))].filter(Boolean))].sort((a,b)=>{
+function regionOptions(){return [...new Set([...current().map(regionKey),...S.registeredRegions.filter(r=>r.tripId===S.trip).map(registeredRegionKey)].filter(Boolean))].sort((a,b)=>{
   const da=a.match(/^(\d{1,2})\/(\d{1,2})/),db=b.match(/^(\d{1,2})\/(\d{1,2})/);
   if(da&&db)return ((+da[1]<6?+da[1]+12:+da[1])*32+(+da[2]))-((+db[1]<6?+db[1]+12:+db[1])*32+(+db[2]));
   if(da)return -1;if(db)return 1;return a.localeCompare(b,'ko');
@@ -383,27 +385,31 @@ async function registerRegion(){
   const name=regionKey({region:$('newRegionName').value}).trim(),tripId=$('fieldTrip').value;
   const feedback=$('regionCreateFeedback');
   if(!S.editor||!S.db||!S.serverConnected){feedback.textContent='관리자 로그인과 Firebase 연결이 필요합니다.';return;}
+  if(!tripId||!tripInfo(tripId)){feedback.textContent='먼저 도시를 선택해 주세요.';return;}
   if(!name||name.length>60){feedback.textContent='세부지역명을 1~60자로 입력해 주세요.';return;}
   if(regionOptionsForTrip(tripId).includes(name)){feedback.textContent='이미 등록된 세부지역입니다. 목록에서 선택해 주세요.';return;}
   const id='reg'+crypto.randomUUID().replaceAll('-','');const button=$('createRegion');button.disabled=true;
   feedback.textContent='세부지역을 등록하고 있습니다…';
   try{const rec={id,tripId,name,updatedAt:S.fireFns.serverTimestamp()};
     await S.fireFns.setDoc(S.fireFns.doc(S.db,'travel_maps','world_travel','regions',id),rec);
-    S.registeredRegions.push(rec);updateRegionChoicesForTrip(tripId);$('fieldRegion').value=name;renderRegionChoiceGrid();
+    if(!S.registeredRegions.some(r=>r.id===id))S.registeredRegions.push(rec);
+    if($('fieldTrip').value!==tripId){renderChips();updateSaveState();return;}
+    updateRegionChoicesForTrip(tripId);$('fieldRegion').value=name;renderRegionChoiceGrid();
     $('regionCreatePanel').classList.add('hidden');$('newRegionName').value='';feedback.textContent='세부지역을 등록했습니다.';
     renderChips();updateSaveState();
-  }catch(e){feedback.textContent='등록 실패: '+e.message+' · Firebase regions 규칙을 확인해 주세요.';}
+  }catch(e){feedback.textContent='등록 실패: '+saveErrorDetails(e,'regions');}
   finally{button.disabled=false;}
 }
 // Okinawa prefecture municipality names (41) are preloaded as selectable local data.
 // Google Places autocomplete is retained for regions not in this seed; it cannot enumerate every world district.
 const OKINAWA_AREAS=['나하','차탄·요미탄','모토부·나고','오키나와시','우루마','우라소에','기노완','나고','이토만','도미구스쿠','난조','미야코지마','이시가키','구니가미','오기미','히가시','나키진','모토부','온나','기노자','긴','이에','요미탄','가데나','차탄','기타나카구스쿠','나카구스쿠','니시하라','요나바루','하에바루','야에세','자마미','도카시키','아구니','도나키','미나미다이토','기타다이토','이헤야','이제나','구메지마','다라마','다케토미','요나구니'];
 function defaultRegionsForTrip(id){const trip=tripInfo(id);return id==='okinawa'||(trip?.countryCode==='JP'&&/오키나와/.test(trip?.city||''))?OKINAWA_AREAS:[];}
-function regionOptionsForTrip(tripId){return [...new Set([...defaultRegionsForTrip(tripId),...S.merged.filter(p=>placeTripId(p)===tripId).map(regionKey),...S.registeredRegions.filter(r=>r.tripId===tripId).map(r=>regionKey(r))].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));}
+function regionOptionsForTrip(tripId){return [...new Set([...defaultRegionsForTrip(tripId),...S.merged.filter(p=>placeTripId(p)===tripId).map(regionKey),...S.registeredRegions.filter(r=>r.tripId===tripId).map(registeredRegionKey)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));}
 // Save a searched district once, preserving saved custom and combined districts.
 async function addSearchedRegion(name, tripId){
   const feedback=$('regionSearchFeedback');name=regionKey({region:name}).trim();
   if(!name||!tripId)return;
+  if(name.length>60){feedback.textContent='세부지역명은 60자 이하여야 합니다.';return;}
   if(!S.editor||!S.db||!S.serverConnected){feedback.textContent='관리자 로그인과 Firebase 연결이 필요합니다.';return;}
   if(regionOptionsForTrip(tripId).includes(name)){
     updateRegionChoicesForTrip(tripId);$('fieldRegion').value=name;renderRegionChoiceGrid();
@@ -420,7 +426,7 @@ async function addSearchedRegion(name, tripId){
       updateRegionChoicesForTrip(tripId);$('fieldRegion').value=name;renderRegionChoiceGrid();renderChips();updateSaveState();
       feedback.textContent=`「${name}」을 등록하고 선택했습니다.`;
     }
-  }catch(e){feedback.textContent='세부지역 저장 실패: '+e.message+' · Firebase regions 권한을 확인해 주세요.';}
+  }catch(e){feedback.textContent='세부지역 저장 실패: '+saveErrorDetails(e,'regions');}
 }
 function bindRegionSearch(){
   const input=$('regionSearch'),results=$('regionSuggestions'),feedback=$('regionSearchFeedback');
@@ -658,6 +664,17 @@ function updateKind(){let hotel=$('fieldKind').value==='hotel';$('restaurantFiel
 function renderAddressResult(note=''){const p=S.verified;if(!p)return;$('addressResult').className='verified';$('addressResult').innerHTML=`✓ 확인된 위치: ${esc(p.address)}<br>📍 ${Number(p.lat).toFixed(6)}, ${Number(p.lng).toFixed(6)}${note?'<br>'+esc(note):''}`;}
 function invalidateAddress(){S.verified=null;setGoogleRatingFeedback('주소를 변경했습니다. Google 장소를 다시 선택해 주세요.');$('addressResult').className='warning';$('addressResult').textContent='주소가 변경되었습니다. 저장하기 전에 다시 위치를 확인해 주세요.';updateSaveState()}
 function updateSaveState(){$('savePlace').disabled=!( !S.justSaved&&S.serverConnected&&S.editor&&S.verified&&$('fieldName').value.trim()&&$('fieldAddress').value.trim()&&$('fieldTrip').value&&$('fieldCountry').value&&$('fieldCity').dataset.verified==='yes'&&$('fieldRegion').value);}
+function saveErrorDetails(error, collection='places'){
+ const code=String(error?.code||'').toLowerCase();
+ const message=String(error?.message||error||'알 수 없는 오류');
+ if(code.includes('permission-denied')||/missing or insufficient permissions/i.test(message)){
+  const signed=S.user?.email||'로그인 계정 확인 안 됨';
+  const configured=CONFIG.ownerEmail||'설정되지 않음';
+  return `권한 거부: Firestore ${collection} 쓰기 권한이 없습니다. 로그인 계정: ${signed} / 관리자 설정: ${configured}. Firebase Console → Firestore Database → 규칙에서 최신 규칙을 Publish했는지 확인해 주세요. (기존 데이터 삭제 및 전체 공개 규칙 적용 금지)`;
+ }
+ if(code.includes('unauthenticated'))return 'Google 관리자 로그인이 만료되었습니다. 다시 로그인한 후 시도해 주세요.';
+ return `${message} · 연결과 입력 항목을 확인해 주세요.`;
+}
 function setGoogleRatingFeedback(message,kind='hint'){
  const e=$('googleRatingFeedback');if(!e)return;e.className=kind;e.textContent=message;
 }
@@ -679,7 +696,9 @@ async function findRestaurantOnGoogle(){
   setGoogleRatingFeedback('검색된 식당 중 정확한 장소를 선택하세요. 선택 후 Google 평점이 자동 조회됩니다.');
   for(const item of found){
    const b=document.createElement('button');b.type='button';b.className='google-place-candidate';
-   b.textContent=`${item.displayName||'장소'} · ${item.formattedAddress||'주소 미확인'}`;
+   const title=document.createElement('span');title.className='candidate-name';title.textContent=String(item.displayName||'장소');
+   const subtitle=document.createElement('span');subtitle.className='candidate-address';subtitle.textContent=String(item.formattedAddress||'주소 미확인');
+   b.append(title,subtitle);
    b.addEventListener('click',async()=>{
     if(seq!==candidateRequestSeq)return;
     list.replaceChildren();list.classList.add('hidden');
@@ -716,9 +735,9 @@ const kind=$('fieldKind').value,id=S.formId||'c'+crypto.randomUUID().replaceAll(
 const payload={id,kind,name:f.name,trip:f.trip,tripId:f.tripId,country:f.country,countryCode:f.countryCode,city:f.city,region:regionKey({region:f.region}),address:f.address,lat:S.verified.lat,lng:S.verified.lng,query:S.verified.query||f.address,accuracy:S.verified.accuracy,placeId:kind==='restaurant'?(S.verified.placeId||null):null,icon:kind==='hotel'?'🏠':iconFor($('fieldCategory').value),category:kind==='hotel'?'숙소':$('fieldCategory').value,day:kind==='hotel'?$('fieldDay').value.trim():(origin?.day||''),menu:kind==='restaurant'?$('fieldMenu').value.trim():'',price:kind==='restaurant'?$('fieldPrice').value.trim():'',hours:kind==='restaurant'?$('fieldHours').value.trim():'',rating:kind==='restaurant'&&enteredRating?Number(enteredRating):null,note:$('fieldNote').value.trim(),jp:origin?.jp||'',deleted:false,updatedAt:S.fireFns.serverTimestamp()};
 $('savePlace').dataset.busy='yes';$('savePlace').disabled=true;$('saveMessage').className='warning';$('saveMessage').textContent='서버에 저장하고 있습니다…';
 try{await S.fireFns.setDoc(S.fireFns.doc(S.db,'travel_maps','world_travel','places',id),payload);S.overrides.set(id,payload);allMerged();S.formId=id;S.justSaved=true;$('deletePlace').classList.remove('hidden');$('saveMessage').className='verified';$('saveMessage').textContent='저장했습니다.';S.trip=f.tripId;S.region='all';S.food='all';S.openOnly=false;S.query='';S.showHotels=true;$('search').value='';$('showHotels').checked=true;S.focusPending=id;refresh(true);closeEditor();}
-catch(e){$('saveMessage').className='alert';$('saveMessage').textContent='저장 실패: '+e.message+' · 관리자 이메일 또는 Firestore 권한 규칙을 확인해 주세요.';}finally{$('savePlace').dataset.busy='no';updateSaveState();}}
+catch(e){$('saveMessage').className='alert';$('saveMessage').textContent='저장 실패: '+saveErrorDetails(e,'places');}finally{$('savePlace').dataset.busy='no';updateSaveState();}}
 async function deletePlace(id=S.formId){if($('deletePlace').dataset.busy==='yes')return;id=(typeof id==='string'||typeof id==='number')?String(id):S.formId;const p=lookup(id);if(!id||!p||!S.editor||!S.db)return;if(!await siteConfirm('이 장소를 삭제하시겠습니까?', '삭제 후 다른 기기에서도 목록에서 사라집니다.'))return;
-$('deletePlace').dataset.busy='yes';$('deletePlace').disabled=true;try{const ref=S.fireFns.doc(S.db,'travel_maps','world_travel','places',id);if(BASE.some(x=>String(x.id)===id))await S.fireFns.setDoc(ref,{id:String(id),deleted:true,updatedAt:S.fireFns.serverTimestamp()});else await S.fireFns.deleteDoc(ref);S.overrides.set(id,{...(S.overrides.get(id)||p),deleted:true});allMerged();hideSpot();S.formId=null;S.focusPending=null;S.justSaved=true;$('deletePlace').classList.add('hidden');$('saveMessage').className='verified';$('saveMessage').textContent='장소가 삭제되었습니다.';updateSaveState();closeEditor();}catch(e){$('saveMessage').className='alert';$('saveMessage').textContent='삭제 실패: '+e.message+' · Firestore 규칙과 관리자 권한을 확인해 주세요.';}finally{$('deletePlace').dataset.busy='no';$('deletePlace').disabled=false;}}
+$('deletePlace').dataset.busy='yes';$('deletePlace').disabled=true;try{const ref=S.fireFns.doc(S.db,'travel_maps','world_travel','places',id);if(BASE.some(x=>String(x.id)===id))await S.fireFns.setDoc(ref,{id:String(id),deleted:true,updatedAt:S.fireFns.serverTimestamp()});else await S.fireFns.deleteDoc(ref);S.overrides.set(id,{...(S.overrides.get(id)||p),deleted:true});allMerged();hideSpot();S.formId=null;S.focusPending=null;S.justSaved=true;$('deletePlace').classList.add('hidden');$('saveMessage').className='verified';$('saveMessage').textContent='장소가 삭제되었습니다.';updateSaveState();closeEditor();}catch(e){$('saveMessage').className='alert';$('saveMessage').textContent='삭제 실패: '+saveErrorDetails(e,'places');}finally{$('deletePlace').dataset.busy='no';$('deletePlace').disabled=false;}}
 
 async function deleteRegion(){
   const region=S.region,items=current().filter(p=>regionKey(p)===region);
@@ -736,12 +755,12 @@ async function deleteRegion(){
         batch.set(ref,{id:String(place.id),deleted:true,updatedAt:lib.serverTimestamp()});
       }else batch.delete(ref);
     }
-    for(const rec of S.registeredRegions.filter(x=>x.tripId===S.trip&&regionKey(x)===region)){
+    for(const rec of S.registeredRegions.filter(x=>x.tripId===S.trip&&registeredRegionKey(x)===region)){
       batch.delete(lib.doc(S.db,'travel_maps','world_travel','regions',rec.id));
     }
     await batch.commit();
     for(const place of items)S.overrides.set(String(place.id),{...place,deleted:true});
-    S.registeredRegions=S.registeredRegions.filter(x=>!(x.tripId===S.trip&&regionKey(x)===region));
+    S.registeredRegions=S.registeredRegions.filter(x=>!(x.tripId===S.trip&&registeredRegionKey(x)===region));
     S.region='all';hideSpot();allMerged();
     await siteNotice(`'${label}' 지역과 장소 ${items.length}곳을 삭제했습니다.`);
   }catch(e){await siteNotice('지역 삭제 실패: '+e.message+' · Firestore 저장 권한을 확인해 주세요.');}
