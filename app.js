@@ -925,7 +925,140 @@ $('deleteCity').disabled=true;try{const lib=S.fireFns;const ref=lib.collection(S
 if(snapshot.size+S.registeredRegions.filter(x=>x.tripId===id).length>450)throw Error('삭제 대상이 450건을 초과합니다. 먼저 장소를 줄인 후 도시를 삭제해 주세요.');
 const batch=lib.writeBatch(S.db);snapshot.docs.forEach(doc=>batch.delete(doc.ref));for(const reg of S.registeredRegions.filter(x=>x.tripId===id)){batch.delete(lib.doc(S.db,'travel_maps','world_travel','regions',reg.id))}batch.delete(lib.doc(S.db,'travel_maps','world_travel','trips',id));await batch.commit();S.registeredRegions=S.registeredRegions.filter(x=>x.tripId!==id);S.trips.delete(id);S.trip='okinawa';S.savedCity='';forgetCity();S.welcomeHandled=false;S.region='all';S.food='all';S.query='';$('search').value='';refresh(true);maybeShowWelcome();await siteNotice('도시와 해당 도시의 등록 장소를 삭제했습니다. 다른 도시를 선택해 주세요.');
 }catch(e){await siteNotice('도시 삭제 실패: '+e.message+' · Firestore 도시 삭제 권한을 확인해 주세요.')}finally{$('deleteCity').disabled=false}}
-function openAction(){$('actionOverlay').classList.add('open');document.body.style.overflow='hidden'}
+// Administrator-only import of prepared restaurant data. Never updates existing documents.
+let bulkData=null,bulkPlan=[],bulkBusy=false,bulkFingerprint='';
+const bulkNorm=v=>String(v??'').normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,'');
+function bulkDistance(a,b){
+ const x=Number(a.lat),y=Number(a.lng),u=Number(b.lat),v=Number(b.lng);
+ if(![x,y,u,v].every(Number.isFinite))return Infinity;
+ return Math.hypot((x-u)*111320,(y-v)*111320*Math.cos(x*Math.PI/180));
+}
+function bulkMatch(p,q){
+ if(p.id===String(q.id))return '동일 등록 ID';
+ if(q.kind==='hotel'||placeTripId(q)!==p.tripId)return '';
+ const names=[p.name,p.jp].map(bulkNorm).filter(Boolean),other=[q.name,q.jp].map(bulkNorm).filter(Boolean);
+ const namesSame=names.some(n=>other.includes(n)),addressSame=!!bulkNorm(p.address)&&bulkNorm(p.address)===bulkNorm(q.address);
+ const d=bulkDistance(p,q);
+ if(namesSame&&(addressSame||d<150||regionKey(q)===p.region))return '같은 상호';
+ if(addressSame||d<12)return '주소 또는 인접 좌표 확인';
+ if(namesSame)return '같은 상호(다른 지점 가능)';
+ return '';
+}
+function validateBulk(data){
+ if(data?.schema!=='matjip-restaurant-import-v1'||!Array.isArray(data.rows)||!data.rows.length||data.rows.length>200)throw Error('등록용 JSON 파일 형식이 아닙니다.');
+ const ids=new Set();
+ for(const p of data.rows){
+  if(!p||p.kind!=='restaurant'||!/^bulk[a-f0-9]{24}$/.test(p.id)||ids.has(p.id)||p.tripId!=='okinawa'||p.countryCode!=='JP'||p.country!=='일본'||p.city!=='오키나와'||p.trip!=='오키나와'||!['나하','차탄'].includes(p.region))throw Error('지원하지 않는 도시·지역 또는 중복 ID가 있습니다.');
+  ids.add(p.id);
+  for(const [k,max,req] of [['name',120,true],['category',30,true],['address',300,true],['jp',120,false],['menu',160,false],['price',80,false],['hours',160,false],['note',500,false],['query',500,true]]){
+   if(typeof p[k]!=='string'||p[k].length>max||(req&&!p[k].trim()))throw Error('엑셀 '+p.row+'행: '+k+' 값이 올바르지 않습니다.');
+  }
+  if(!validCustomIcon(p.icon)||typeof p.lat!=='number'||typeof p.lng!=='number'||p.lat<26||p.lat>27||p.lng<127||p.lng>128||(!Number.isFinite(p.rating)&&p.rating!==null)||(p.rating!==null&&(p.rating<0||p.rating>5)))throw Error('엑셀 '+p.row+'행 위치·아이콘·평점을 확인하세요.');
+  if(p.accuracy!=='user-supplied'||typeof p.sourceUrl!=='string'||!/^https:\/\/www\.google\.com\/maps\//.test(p.sourceUrl))throw Error('지도 출처를 확인하세요.');
+  const coords=[...p.sourceUrl.matchAll(/!3d(-?[\d.]+)!4d(-?[\d.]+)/g)];
+  if(!coords.length||coords.some(m=>Number(m[1])!==p.lat||Number(m[2])!==p.lng))throw Error('지도 링크와 좌표 불일치: '+p.name);
+ }
+ return data;
+}
+const bulkCol=name=>S.fireFns.collection(S.db,'travel_maps','world_travel',name);
+function bulkAuthorized(){return !!(S.editor&&S.db&&S.serverConnected&&S.auth?.currentUser?.emailVerified&&S.auth.currentUser.email?.toLowerCase()===String(CONFIG.ownerEmail||'').toLowerCase())}
+async function bulkRead(){
+ if(!bulkAuthorized())throw Error('관리자 로그인 및 서버 연결을 확인해 주세요.');
+ const [ps,cs]=await Promise.all(['places','categories'].map(n=>S.fireFns.getDocsFromServer(bulkCol(n))));
+ const original=new Map(BASE.map(p=>[String(p.id),{...p}]));
+ const history=new Map(original);
+ for(const d of ps.docs){const rec=d.data();history.set(d.id,{...(original.get(d.id)||{}),...rec,id:d.id});}
+ return {places:[...history.values()],categories:cs.docs.map(d=>({...d.data(),id:d.id}))};
+}
+function bulkFileMatch(p,q){
+ const why=bulkMatch(p,q);
+ const token=x=>String(x.sourceUrl||'').match(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i)?.[1];
+ const a=token(p),b=token(q);
+ // Different Google Maps feature tokens and names distinguish neighboring shops.
+ if(why==='주소 또는 인접 좌표 확인'&&a&&b&&a!==b&&bulkNorm(p.name)!==bulkNorm(q.name))return '';
+ return why;
+}
+function bulkBuild(data,live){
+ const result=[];
+ for(const p of data.rows){
+  const matches=live.places.map(q=>({q,why:bulkMatch(p,q)})).filter(x=>x.why);
+  const earlier=result.filter(r=>bulkFileMatch(p,r.p)).map(r=>({q:r.p,why:'파일 내 중복 의심'}));
+  const hard=matches.find(x=>x.why==='동일 등록 ID'||(x.why==='같은 상호'&&!x.q.deleted));
+  const review=[...matches,...earlier];
+  // Deleted places are also protected: never silently restore them.
+  const blocked=!!hard||matches.some(x=>x.q.deleted);
+  result.push({p,blocked,review:review.length>0,match:review.map(x=>x.why+': '+(x.q.name||x.q.id)+(x.q.deleted?' (삭제 이력)':'')).join(' / ')});
+ }
+ return result;
+}
+function bulkSelected(){return [...$('bulkRows').querySelectorAll('input[data-bulk-id]:checked')].map(n=>n.dataset.bulkId)}
+function bulkSummary(){
+ const n=bulkSelected().length;
+ $('bulkCommit').disabled=bulkBusy||!n;
+ $('bulkCount').textContent='등록 선택 '+n+'곳 · 기존/삭제 이력 '+bulkPlan.filter(x=>x.blocked).length+'곳 · 확인 필요 '+bulkPlan.filter(x=>!x.blocked&&x.review).length+'곳';
+}
+function bulkRender(plan){
+ bulkPlan=plan;
+ $('bulkRows').innerHTML=plan.map(({p,blocked,review,match})=>'<label class="bulk-row"><input type="checkbox" data-bulk-id="'+esc(p.id)+'" '+(blocked?'disabled':review?'':'checked')+'><span><strong>'+esc(p.icon+' '+p.name)+'</strong><small>'+esc(p.region+' · '+p.category+' · '+p.hours)+'</small>'+(match?'<small class="bulk-review">'+esc(match)+'</small>':'')+'<small>'+esc(p.address)+'</small></span><b>'+ (blocked?'제외':review?'확인':'신규')+'</b></label>').join('');
+ bulkSummary();
+}
+function bulkFingerprintFor(plan,live){return JSON.stringify([plan.map(x=>[x.p.id,x.blocked,x.review,x.match]),live.categories.map(c=>[c.id,c.name,c.icon]).sort()]);}
+function bulkSetBusy(b){bulkBusy=b;$('bulkFile').disabled=b;$('bulkClose').disabled=b;bulkSummary();}
+function openBulk(){
+ closeAction();
+ if(!bulkAuthorized()){openAuth();return}
+ bulkData=null;bulkPlan=[];bulkFingerprint='';$('bulkFile').value='';$('bulkRows').replaceChildren();$('bulkMessage').className='hint';$('bulkMessage').textContent='제공된 JSON 파일을 선택해 주세요.';$('bulkOverlay').classList.add('open');document.body.style.overflow='hidden';bulkSummary();
+}
+function closeBulk(){if(bulkBusy)return;$('bulkOverlay').classList.remove('open');document.body.style.overflow='';}
+async function bulkPreview(){
+ if(bulkBusy)return;
+ bulkData=null;bulkPlan=[];$('bulkRows').replaceChildren();
+ const file=$('bulkFile').files?.[0];if(!file){bulkSummary();return;}
+ bulkSetBusy(true);
+ try{
+  if(file.size>2000000)throw Error('파일 크기가 너무 큽니다.');
+  bulkData=validateBulk(JSON.parse(await file.text()));
+  const live=await bulkRead(),plan=bulkBuild(bulkData,live);
+  bulkFingerprint=bulkFingerprintFor(plan,live);bulkRender(plan);
+  $('bulkMessage').className='warning';$('bulkMessage').textContent='신규 항목만 기본 선택했습니다. 확인 필요 항목은 직접 비교 후 선택하세요. 지도 좌표는 제공 링크 기준입니다.';
+ }catch(e){bulkData=null;bulkPlan=[];$('bulkMessage').className='alert';$('bulkMessage').textContent=e.message}
+ finally{bulkSetBusy(false)}
+}
+async function bulkCommit(){
+ const picked=new Set(bulkSelected());if(bulkBusy||!bulkData||!picked.size)return;
+ if(!window.confirm('선택한 '+picked.size+'곳을 Firebase에 신규 등록하시겠습니까? 기존 장소는 수정하지 않습니다.'))return;
+ bulkSetBusy(true);
+ try{
+  const live=await bulkRead(),plan=bulkBuild(bulkData,live);
+  if(bulkFingerprint!==bulkFingerprintFor(plan,live)){
+   bulkFingerprint=bulkFingerprintFor(plan,live);bulkRender(plan);throw Error('서버 데이터가 변경되었습니다. 새로 표시된 목록을 확인 후 다시 등록하세요.');
+  }
+  const rows=plan.filter(r=>picked.has(r.p.id)&&!r.blocked).map(r=>r.p);
+  if(rows.length!==picked.size)throw Error('등록 대상이 변경되었습니다.');
+  // Never import two rows with possible duplicate names/addresses together.
+  for(let i=0;i<rows.length;i++)for(let j=0;j<i;j++)if(bulkFileMatch(rows[i],rows[j]))throw Error('파일 내 중복 의심 항목은 한 곳만 선택해 주세요: '+rows[i].name+' / '+rows[j].name);
+  const catsToCreate=[...new Set(rows.map(p=>p.category))].filter(n=>!builtinCategoryIcons[n]&&!live.categories.some(c=>c.name===n)).map(n=>({id:'bulkcat_'+Array.from(n).map(x=>x.codePointAt(0).toString(16)).join('_'),name:n,icon:rows.find(p=>p.category===n).icon}));
+  const db=S.db,f=S.fireFns,ref=(col,id)=>f.doc(db,'travel_maps','world_travel',col,id);
+  const records=rows.map(p=>{
+   const {id,kind,name,trip,tripId,country,countryCode,city,region,category,icon,address,jp,menu,price,rating,hours,note,lat,lng,query,accuracy}=p;
+   return {id,kind,name,trip,tripId,country,countryCode,city,region,category,icon,address,jp,menu,price,rating,hours,note,lat,lng,query,accuracy,day:'',deleted:false,updatedAt:f.serverTimestamp()};
+  });
+  if(!bulkAuthorized())throw Error('관리자 로그인 만료');
+  await f.runTransaction(db,async tx=>{
+   const refs=[...records.map(r=>ref('places',r.id)),...catsToCreate.map(c=>ref('categories',c.id))];
+   const snaps=await Promise.all(refs.map(r=>tx.get(r)));
+   if(snaps.some(s=>s.exists()))throw Error('등록 대상이 이미 존재합니다. 파일을 다시 선택해 확인해 주세요.');
+   records.forEach((r,i)=>tx.set(refs[i],r));
+   catsToCreate.forEach((c,i)=>tx.set(refs[records.length+i],{...c,createdAt:f.serverTimestamp(),updatedAt:f.serverTimestamp()}));
+  });
+  $('bulkRows').replaceChildren();bulkPlan=[];bulkData=null;$('bulkFile').value='';
+  $('bulkMessage').className='verified';$('bulkMessage').textContent=records.length+'곳 등록 완료 · 신규 음식 종류 '+catsToCreate.length+'개. 오키나와 지도에서 확인하세요.';
+  S.trip='okinawa';S.food='all';S.region='all';S.query='';S.openOnly=false;S.favoritesOnly=false;S.memosOnly=false;$('search').value='';try{refresh(true)}catch(e){console.warn('등록 후 화면 갱신 필요',e)}
+ }catch(e){$('bulkMessage').className='alert';$('bulkMessage').textContent='등록 보류/실패: '+e.message;}
+ finally{bulkSetBusy(false)}
+}
+
+function openAction(){$('bulkFromAction').classList.toggle('hidden',!bulkAuthorized());$('actionOverlay').classList.add('open');document.body.style.overflow='hidden'}
 function closeAction(){$('actionOverlay').classList.remove('open');document.body.style.overflow=''}
 function openTrip(){closeAction();$('tripForm').reset();$('saveTrip').disabled=false;$('tripCountry').value='KR';S.tripGeo=null;$('tripCity').dataset.verified='no';$('tripCitySuggestions').replaceChildren();$('tripCitySuggestions').classList.add('hidden');$('tripMessage').className='hidden';$('tripIntro').textContent=S.editor&&S.serverConnected?'국가를 고르고 실제 도시를 검색하여 선택하세요. 등록한 도시는 다른 기기에서도 표시됩니다.':'도시를 검색해 보는 것은 가능하지만 실제 저장하려면 Firebase 서버 연결과 관리자 로그인이 필요합니다.';$('tripOverlay').classList.add('open');document.body.style.overflow='hidden';}
 function closeTrip(){$('tripOverlay').classList.remove('open');document.body.style.overflow=''}
@@ -996,6 +1129,11 @@ function initMobileSheet(){
 }
 function initEvents(){
 initPlaceIconPicker();
+$('bulkFromAction').addEventListener('click',openBulk);
+$('bulkClose').addEventListener('click',closeBulk);
+$('bulkFile').addEventListener('change',bulkPreview);
+$('bulkRows').addEventListener('change',bulkSummary);
+$('bulkCommit').addEventListener('click',bulkCommit);
 $('welcomeCountry').addEventListener('change',fillWelcomeCities);
 $('welcomeStart').addEventListener('click',()=>{const id=$('welcomeCity').value;if(!S.trips.has(id))return;chooseCity(id);closeWelcome()});
 $('welcomeClose').addEventListener('click',closeWelcome);
