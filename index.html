@@ -418,10 +418,58 @@
 #spotBody .small-action,#spotBody .edit-mini{min-height:44px}
 #map,#map .gm-style{touch-action:none!important}
 body:has(#spotCard.open){overflow:hidden}
+
+/* v43: compact browsing cards and unmistakable map selection. */
+.compact-place{cursor:pointer;overflow-wrap:anywhere}
+.compact-place .place-title{gap:5px;align-items:center;flex-wrap:nowrap}
+.compact-place .place-name-focus{flex:1;min-width:0;overflow-wrap:anywhere}
+.compact-place .place-meta{margin-top:4px;line-height:1.5}
+.compact-place .place-extra{margin-top:4px}
+.compact-place .btn-row{margin-top:8px!important;grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.compact-place .small-action{min-height:44px}
+.compact-place .rating-source{display:none}
+.compact-place.selected{outline:2px solid #d24b18;outline-offset:-2px}
+.spot-field{padding:10px 14px;color:#395c6b;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.map-focus-banner{position:absolute;z-index:8;left:12px;top:12px;max-width:calc(100% - 24px);display:flex;align-items:center;gap:7px;background:white;border:2px solid #d24b18;border-radius:12px;padding:5px 7px;color:#8d320f;box-shadow:0 4px 14px #54250f26}
+.map-focus-banner.hidden{display:none!important}
+.map-focus-banner button{font:inherit;border:0;background:transparent;color:inherit;cursor:pointer;min-height:36px}
+#mapFocusDetails{display:flex;gap:6px;align-items:center;text-align:left;min-width:0;font-size:13px;font-weight:800}
+#mapFocusName{overflow-wrap:anywhere}
+#mapFocusClose{flex:none;font-size:20px;width:32px}
+#reopenDesktopLists{display:none}
+@media(min-width:901px){
+ body.map-focused .main{grid-template-columns:minmax(0,1fr);grid-template-areas:'map'}
+ body.map-focused .list-panel,body.map-focused .stay-panel{display:none}
+ body.map-focused #reopenDesktopLists{display:inline-flex;align-items:center;border:1px solid #cfe0e5;border-radius:9px;background:#f4f9fa;color:#316075;padding:8px 12px;font-weight:800;cursor:pointer}
+}
+@media(max-width:900px){
+ .map-focus-banner{top:53px;left:10px;max-width:calc(100% - 76px)}
+ .compact-place{padding-top:10px!important;padding-bottom:10px!important}
+}
+
+/* v44: individual restaurant marker picker, optimized for narrow screens. */
+.place-icon-summary{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid #cfe0e5;border-radius:12px;background:#f7fbfd;min-width:0}
+.place-icon-preview{display:grid;place-items:center;width:46px;height:46px;flex:none;border:1px solid #c3dfec;background:#fff;border-radius:12px;font-size:27px;line-height:1}
+.place-icon-summary-text{flex:1;min-width:0;font-size:12px;color:#56748b;overflow-wrap:anywhere}
+.place-icon-summary-text strong{display:block;font-size:13px;color:#183556}
+.place-icon-summary .outline-btn{min-height:44px;flex:none;padding:8px 11px}
+.place-icon-panel{margin-top:8px;padding:10px;border:1px solid #dbe8f0;border-radius:12px;background:#fff;min-width:0}
+.place-icon-panel-top{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#placeIconAuto[aria-pressed=true]{background:#e6f4fa;border-color:#0789a5;color:#176f8e}
+#placeIconGrid{max-height:270px;overflow-y:auto;overscroll-behavior:contain;margin-top:8px;padding:0 4px 6px 0;scrollbar-width:thin}
+.icon-group h4{font-size:12px;color:#536f80;margin:10px 0 6px}
+.icon-buttons{display:grid;grid-template-columns:repeat(auto-fill,minmax(43px,1fr));gap:5px}
+.place-icon-choice{min-width:0;min-height:44px;border:1px solid #d4e3f0;border-radius:9px;background:#f8fbfc;color:#183556;font-size:23px;line-height:1;cursor:pointer;touch-action:manipulation;padding:3px}
+.place-icon-choice[aria-pressed=true]{background:#e1f2fa;border:2px solid #0789a5}
+.place-icon-choice:focus-visible,#placeIconToggle:focus-visible{outline:2px solid #0789a5;outline-offset:2px}
+.custom-icon-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;align-items:center;margin-top:5px}
+#customPlaceIcon{min-width:0;width:100%;font-size:16px}
+#placeIconFeedback{min-height:0;overflow-wrap:anywhere}
+@media(max-width:380px){.place-icon-panel{padding:7px}.icon-buttons{grid-template-columns:repeat(auto-fill,minmax(41px,1fr))}}
 </style>
 </head>
 <body data-view="map">
-<header class="header"><div class="header-inner"><div class="brand"><div class="eyebrow">TRAVEL MAP · 여행을 더 편하게</div><h1>🌏 맛집찾아삼만리 <span class="beta">PWA v42</span></h1></div><div class="header-actions"><button class="header-btn secondary" id="pwaInstallBtn" hidden type="button" aria-label="앱 설치">⬇ 앱 설치</button><button class="header-btn secondary" id="loginBtn" type="button">관리자 로그인</button><button class="header-btn" id="addBtn" type="button"><span class="plus">＋</span> 등록</button></div></div></header>
+<header class="header"><div class="header-inner"><div class="brand"><div class="eyebrow">TRAVEL MAP · 여행을 더 편하게</div><h1>🌏 맛집찾아삼만리 <span class="beta">PWA v44</span></h1></div><div class="header-actions"><button class="header-btn secondary" id="pwaInstallBtn" hidden type="button" aria-label="앱 설치">⬇ 앱 설치</button><button class="header-btn secondary" id="loginBtn" type="button">관리자 로그인</button><button class="header-btn" id="addBtn" type="button"><span class="plus">＋</span> 등록</button></div></div></header>
 <div class="bar"><div class="bar-inner"><div class="mobile-filter-top"><strong>☷ 필터</strong><button type="button" id="mobileFilterClose" aria-label="필터 닫기">×</button></div><button type="button" id="mobileFiltersToggle" class="mobile-filter-toggle" aria-expanded="false" aria-controls="regions foods openNowOnly">⚙️ 상세 필터 <span>▾</span></button>
   <div class="travel-row"><div class="travel-title">국가 · 도시</div><div class="travel-inputs"><select class="trip-picker" id="tripSelect" aria-label="국가와 도시 선택"><option value="okinawa">오키나와</option></select><button class="reset" type="button" id="reset">↻ 초기화</button><button class="outline-btn danger-btn hidden" type="button" id="deleteCity" title="선택한 등록 도시 삭제" aria-label="선택한 도시 삭제">🗑 도시 삭제</button></div><div id="travelLabel" class="travel-active-city">일본 · 오키나와 광역권</div></div>
   <div class="search"><span class="magnify">⌕</span><input id="search" type="search" placeholder="검색어 입력 후 Enter" aria-label="장소 검색" enterkeyhint="search"><button type="button" class="clear" id="clearSearch" aria-label="검색어 지우기">×</button><button type="button" class="search-submit" id="runSearch" aria-label="검색 실행">검색</button></div>
@@ -438,7 +486,7 @@ body:has(#spotCard.open){overflow:hidden}
 <div class="summary"><div><b id="countSummary">전체 43곳</b> <span id="filterSummary">식당 41 · 숙소 2</span></div><div id="serverStatus" class="server-status"><span class="status-dot"></span><span id="statusText" class="visually-hidden">서버 연결 확인 중</span></div></div>
 <main class="main">
 <section class="panel list-panel" id="listPanel"><div class="panel-head"><h2>🍽️ 식당 목록</h2><span id="listCount" class="side">41곳</span></div><div class="list-content" id="listContent"></div></section>
-<section class="panel map-panel" id="mapPanel"><div class="map-top"><h2 class="visually-hidden">지도</h2><div class="map-head-right"><span class="map-count" id="mapCount">전체 43곳</span><div class="map-live-clock" id="mapLiveClock" role="timer" aria-label="현지 현재 시간"><span class="map-clock-label" id="mapClockLabel">현지 시간</span><time class="map-clock-time" id="mapClockTime">--:--:--</time></div></div></div><div class="map-wrap" id="mapWrap"><div class="map-frame" id="map"></div><div class="map-placeholder" id="mapPlaceholder"><div class="map-help"><div class="big">🗺️</div><h3>구글지도 연결 준비</h3><p id="mapPlaceholderText">이번 테스트 파일을 배포하기 전에 Google Maps API 키를 설정해 주세요. 목록과 검색은 키 없이 확인할 수 있습니다.</p></div></div><div class="map-no-results hidden" id="mapNoResults" role="status">검색 결과가 지도에 없습니다. 다른 검색어를 입력해 주세요.</div></div><div class="map-foot"><label><input type="checkbox" id="showHotels" checked> 🏠 숙소 함께 표시</label><small>⚠ 기존 일부 식당 핀은 대략 위치입니다.</small></div></section>
+<section class="panel map-panel" id="mapPanel"><div class="map-top"><h2 class="visually-hidden">지도</h2><button type="button" id="reopenDesktopLists">☷ 목록 다시 보기</button><div class="map-head-right"><span class="map-count" id="mapCount">전체 43곳</span><div class="map-live-clock" id="mapLiveClock" role="timer" aria-label="현지 현재 시간"><span class="map-clock-label" id="mapClockLabel">현지 시간</span><time class="map-clock-time" id="mapClockTime">--:--:--</time></div></div></div><div class="map-wrap" id="mapWrap"><div class="map-frame" id="map"></div><div id="mapFocusBanner" class="map-focus-banner hidden"><button type="button" id="mapFocusDetails" aria-label="선택한 장소 상세정보">📍 <span id="mapFocusName"></span> ›</button><button type="button" id="mapFocusClose" aria-label="장소 강조 해제">×</button></div><div class="map-placeholder" id="mapPlaceholder"><div class="map-help"><div class="big">🗺️</div><h3>구글지도 연결 준비</h3><p id="mapPlaceholderText">이번 테스트 파일을 배포하기 전에 Google Maps API 키를 설정해 주세요. 목록과 검색은 키 없이 확인할 수 있습니다.</p></div></div><div class="map-no-results hidden" id="mapNoResults" role="status">검색 결과가 지도에 없습니다. 다른 검색어를 입력해 주세요.</div></div><div class="map-foot"><label><input type="checkbox" id="showHotels" checked> 🏠 숙소 함께 표시</label><small>⚠ 기존 일부 식당 핀은 대략 위치입니다.</small></div></section>
 <section class="mobile-sheet" id="mobileSheet" data-size="peek" aria-label="지도 위 식당 목록">
  <div class="sheet-grab" id="sheetGrab" role="button" tabindex="0" aria-label="식당 목록 높이 조절. 위로 밀면 확대, 아래로 밀면 축소"><span class="sheet-handle"></span></div>
  <div class="sheet-heading"><div><strong id="mobileListTitle">🍽️ 주변 식당 목록</strong><span id="sheetCount" class="sheet-count">41곳</span></div><div class="sheet-controls"><button type="button" class="sheet-size-btn" data-sheet="peek" aria-label="목록 한 단계 내리기">▾</button><button type="button" class="sheet-size-btn" data-sheet="full" aria-label="목록 한 단계 올리기">▴</button></div></div>
@@ -461,6 +509,7 @@ body:has(#spotCard.open){overflow:hidden}
 <div class="field"><div class="category-label-row"><label for="regionChoiceGrid">세부지역 선택 *</label></div><select id="fieldRegion" class="visually-hidden" aria-label="선택된 세부지역"><option value="">세부지역을 선택해 주세요</option></select><div id="regionHelp" class="hint">세부지역은 아래 목록에서 바로 선택해 주세요.</div><div id="regionChoiceGrid" class="region-choice-grid" role="group" aria-label="세부지역 선택"></div><button type="button" class="subregion-add-btn" id="showRegionCreate">＋ 새 세부지역 추가</button><div id="regionCreatePanel" class="category-add-panel hidden"><label for="newRegionName">새 세부지역명</label><div class="region-create-row"><input id="newRegionName" maxlength="60" placeholder="예: 나하, 차탄·요미탄" aria-label="새 세부지역"><button type="button" class="outline-btn" id="createRegion">등록</button></div><div class="inline-note">목록에 없는 세부지역만 새로 추가해 주세요.</div></div><div id="regionCreateFeedback" class="hint" aria-live="polite"></div><div class="field suggest-wrap hidden" style="margin-top:10px"><label for="regionSearch">Google에서 세부지역 검색</label><input id="regionSearch" type="text" maxlength="90" autocomplete="off" placeholder="예: 나하, 차탄, 요미탄"><div id="regionSuggestions" class="suggestions hidden" role="listbox"></div></div><div id="regionSearchFeedback" class="hint hidden" aria-live="polite">국가와 도시를 기준으로 지역 검색 결과를 보여줍니다.</div></div>
 <div class="section-divider"></div>
 <div class="field" id="categoryField"><div class="category-label-row"><label for="fieldCategory">음식 종류</label><button type="button" class="category-add-btn hidden" id="showAddCategory">+ 종류 추가</button></div><select id="fieldCategory"><option value="가정식">🍚 가정식</option><option value="고기">🥩 고기</option><option value="면류">🍜 면류</option><option value="해산물">🐟 해산물</option><option value="향토요리">🍽️ 향토요리</option><option value="카페">☕ 카페</option><option value="피자">🍕 피자</option><option value="기타">📍 기타</option></select><div id="categoryAddPanel" class="category-add-panel hidden"><label for="newCategoryName">새 음식 종류</label><div class="category-create-row"><input id="newCategoryName" maxlength="30" placeholder="예: 분식, 한식, 디저트" aria-label="새 음식 종류"><select id="newCategoryIcon" aria-label="음식 종류 아이콘"><option value="🍽️">🍽️</option><option value="🥟">🥟</option><option value="🍗">🍗</option><option value="🍱">🍱</option><option value="🥘">🥘</option><option value="🍔">🍔</option><option value="🍰">🍰</option><option value="🍣">🍣</option><option value="🍜">🍜</option><option value="🧁">🧁</option></select><button type="button" class="outline-btn" id="createCategory">추가</button></div><div id="categoryFeedback" class="hint" aria-live="polite"></div></div></div></div>
+<div class="field" id="placeIconField"><label>지도 표시 아이콘</label><div class="place-icon-summary"><span id="placeIconPreview" class="place-icon-preview" aria-live="polite">📍</span><div class="place-icon-summary-text"><strong id="placeIconMode">카테고리 기본</strong><span>식당별로 변경할 수 있습니다.</span></div><button type="button" id="placeIconToggle" class="outline-btn" aria-expanded="false" aria-controls="placeIconPanel">아이콘 선택</button></div><div id="placeIconPanel" class="place-icon-panel hidden"><div class="place-icon-panel-top"><button type="button" id="placeIconAuto" class="outline-btn" aria-pressed="true">카테고리 기본 사용</button><span id="placeIconCount" class="hint"></span></div><div id="placeIconGrid" role="group" aria-label="지도 아이콘 선택"></div><label for="customPlaceIcon">직접 입력</label><div class="custom-icon-row"><input id="customPlaceIcon" type="text" maxlength="12" placeholder="이모지 1개 입력" autocomplete="off"><button type="button" class="outline-btn" id="applyCustomIcon">적용</button></div><div id="placeIconFeedback" class="hint" aria-live="polite"></div></div></div>
 <div class="field"><label for="fieldAddress">주소 *</label><input id="fieldAddress" placeholder="예: 서울특별시 성동구 연무장길 17" maxlength="300" required></div>
 <div class="field"><button type="button" class="outline-btn" id="verifyAddress">📍 주소 확인 · 지도 좌표 찾기</button><div class="hint">주소를 정확하게 입력해 주세요. 저장 시 자동으로 주소를 확인합니다. 지도에서 상세 주소를 확인할 수 없으면 저장되지 않습니다.</div><div id="addressResult" class="hidden" role="status" aria-live="polite"></div></div>
 <div id="restaurantFields"><div class="field"><label for="fieldMenu">대표 메뉴</label><input id="fieldMenu" maxlength="160" placeholder="예: 삼겹살 · 김치찌개"></div><div class="two"><div class="field"><label for="fieldPrice">1인 가격</label><input id="fieldPrice" maxlength="80" placeholder="예: ₩10,000~20,000"></div><div class="field"><label for="fieldRating">⭐ 예비 평점 (선택, 0.0~5.0)</label><input id="fieldRating" type="number" inputmode="decimal" min="0" max="5" step="0.1" placeholder="예: 4.3" aria-describedby="fieldRatingHint"><div id="fieldRatingHint" class="inline-note">Google 평점을 조회할 수 없는 경우 사용할 예비 평점입니다.</div></div></div><div class="field"><label for="fieldHours">영업시간 · 휴무일</label><input id="fieldHours" maxlength="160" placeholder="예: 11:00~21:00 / 월요일 휴무"></div></div>
@@ -474,7 +523,7 @@ body:has(#spotCard.open){overflow:hidden}
 <script src="./config.js"></script>
 <script src="./data.js"></script>
 <script src="./countries.js"></script>
-<script src="./app.js?v=42"></script>
+<script src="./app.js?v=44"></script>
 <script src="./pwa.js"></script>
 </body>
 </html>

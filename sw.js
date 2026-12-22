@@ -1,5 +1,5 @@
-/* 맛집찾아삼만리 PWA service worker - v42 */
-const CACHE = 'matjip-shell-v42-light-popup-20261216';
+/* 맛집찾아삼만리 PWA service worker - v44 */
+const CACHE = 'matjip-shell-v44-restaurant-icons-20261222';
 const PRECACHE = ['./offline.html','./app.js?v=42','./data.js','./countries.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-512-maskable.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(c=>c.addAll(PRECACHE)).then(()=>self.skipWaiting()));
